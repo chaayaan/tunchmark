@@ -2,25 +2,37 @@
 require 'auth.php';
 require 'mydb.php';
 
-// Handle bulk mark as paid
+// ── Pagination settings ──────────────────────────
+$allowedLimits = [100, 200];
+$limit = isset($_REQUEST['limit']) ? intval($_REQUEST['limit']) : 100;
+if (!in_array($limit, $allowedLimits, true)) $limit = 100;
+
+$page = isset($_REQUEST['page']) ? max(1, intval($_REQUEST['page'])) : 1;
+
+function pageUrl($page, $limit, $extra = []) {
+    return 'unpaid_bills.php?' . http_build_query(array_merge(['page' => $page, 'limit' => $limit], $extra));
+}
+
+// Handle bulk mark as paid (only orders that were shown on the current page)
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['bulk_mark_paid'])) {
     if (!empty($_POST['order_ids']) && is_array($_POST['order_ids'])) {
-        $orderIds = array_map('intval', $_POST['order_ids']);
+        $orderIds = array_values(array_unique(array_map('intval', $_POST['order_ids'])));
+        $orderIds = array_slice($orderIds, 0, $limit); // never more than one page
+
         $placeholders = implode(',', array_fill(0, count($orderIds), '?'));
-        
         $stmt = mysqli_prepare($conn, "UPDATE orders SET status = 'paid' WHERE order_id IN ($placeholders) AND status = 'pending'");
         $types = str_repeat('i', count($orderIds));
         mysqli_stmt_bind_param($stmt, $types, ...$orderIds);
-        
+
         if (mysqli_stmt_execute($stmt)) {
             $affectedRows = mysqli_stmt_affected_rows($stmt);
             mysqli_stmt_close($stmt);
-            header("Location: unpaid_bills.php?success=$affectedRows");
+            header("Location: " . pageUrl($page, $limit, ['success' => $affectedRows]));
             exit;
         }
         mysqli_stmt_close($stmt);
     } else {
-        header("Location: unpaid_bills.php?error=noselection");
+        header("Location: " . pageUrl($page, $limit, ['error' => 'noselection']));
         exit;
     }
 }
@@ -32,31 +44,57 @@ if (isset($_GET['mark_paid'])) {
     mysqli_stmt_bind_param($stmt, "i", $orderId);
     if (mysqli_stmt_execute($stmt)) {
         mysqli_stmt_close($stmt);
-        header("Location: unpaid_bills.php?success=1");
+        header("Location: " . pageUrl($page, $limit, ['success' => 1]));
         exit;
     }
     mysqli_stmt_close($stmt);
 }
 
-// Fetch pending orders with item counts and totals
-$query = "
-    SELECT o.*, 
-           COUNT(bi.bill_item_id) as item_count,
-           SUM(bi.total_price) as calculated_total
+// ── Totals across ALL pending orders (for stat cards) ──
+$totalsRes = mysqli_query($conn, "
+    SELECT COUNT(DISTINCT o.order_id) AS total_orders,
+           COALESCE(SUM(bi.total_price), 0) AS total_amount
+    FROM orders o
+    LEFT JOIN bill_items bi ON o.order_id = bi.order_id
+    WHERE o.status = 'pending'
+");
+$totals       = $totalsRes ? mysqli_fetch_assoc($totalsRes) : ['total_orders' => 0, 'total_amount' => 0];
+$totalOrders  = (int)$totals['total_orders'];
+$totalAmount  = (float)$totals['total_amount'];
+$totalPages   = max(1, (int)ceil($totalOrders / $limit));
+
+// Clamp page (e.g. after the last page was fully marked paid)
+if ($page > $totalPages) {
+    $page = $totalPages;
+}
+$offset = ($page - 1) * $limit;
+
+// ── Fetch pending orders for the current page ──
+$stmt = mysqli_prepare($conn, "
+    SELECT o.*,
+           COUNT(bi.bill_item_id) AS item_count,
+           COALESCE(SUM(bi.total_price), 0) AS calculated_total
     FROM orders o
     LEFT JOIN bill_items bi ON o.order_id = bi.order_id
     WHERE o.status = 'pending'
     GROUP BY o.order_id
     ORDER BY o.order_id DESC
-";
-
-$res = mysqli_query($conn, $query);
+    LIMIT ? OFFSET ?
+");
+mysqli_stmt_bind_param($stmt, "ii", $limit, $offset);
+mysqli_stmt_execute($stmt);
+$res = mysqli_stmt_get_result($stmt);
 $unpaidOrders = [];
 if ($res) {
     while ($row = mysqli_fetch_assoc($res)) {
         $unpaidOrders[] = $row;
     }
 }
+mysqli_stmt_close($stmt);
+
+$showFrom = $totalOrders ? $offset + 1 : 0;
+$showTo   = $offset + count($unpaidOrders);
+$pageAmount = array_sum(array_column($unpaidOrders, 'calculated_total'));
 
 include 'navbar.php';
 ?>
@@ -101,15 +139,8 @@ include 'navbar.php';
             min-height: 100vh;
         }
 
-        /* ── Shell ─────────────────────────────── */
-        .page-shell {
-            margin-left: 200px;
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-        }
+        .page-shell { margin-left: 200px; min-height: 100vh; display: flex; flex-direction: column; }
 
-        /* ── Top bar ───────────────────────────── */
         .top-bar {
             position: sticky; top: 0; z-index: 200;
             height: 54px;
@@ -129,128 +160,64 @@ include 'navbar.php';
         .tb-sub   { font-size: .78rem; color: var(--t4); }
         .tb-right { margin-left: auto; display: flex; gap: 8px; align-items: center; }
 
-        /* ── Main ──────────────────────────────── */
-        .main {
-            flex: 1;
-            padding: 20px 22px 60px;
-            display: flex; flex-direction: column; gap: 14px;
-        }
+        .main { flex: 1; padding: 20px 22px 60px; display: flex; flex-direction: column; gap: 14px; }
 
-        /* ── Alert ─────────────────────────────── */
         .pos-alert {
             display: flex; align-items: center; gap: 10px;
             padding: 12px 16px; border-radius: var(--rs);
-            font-size: .875rem; font-weight: 500;
-            position: relative;
+            font-size: .875rem; font-weight: 500; position: relative;
         }
-        .pos-alert.success {
-            background: var(--green-bg); border: 1px solid var(--green-b);
-            border-left: 3px solid var(--green); color: #065f46;
-        }
-        .pos-alert.warning {
-            background: var(--amber-bg); border: 1px solid var(--amber-b);
-            border-left: 3px solid var(--amber); color: #92400e;
-        }
-        .alert-close {
-            margin-left: auto; background: none; border: none;
-            font-size: 1rem; cursor: pointer; opacity: .5;
-            color: inherit; line-height: 1; padding: 0;
-        }
+        .pos-alert.success { background: var(--green-bg); border: 1px solid var(--green-b); border-left: 3px solid var(--green); color: #065f46; }
+        .pos-alert.warning { background: var(--amber-bg); border: 1px solid var(--amber-b); border-left: 3px solid var(--amber); color: #92400e; }
+        .alert-close { margin-left: auto; background: none; border: none; font-size: 1rem; cursor: pointer; opacity: .5; color: inherit; line-height: 1; padding: 0; }
         .alert-close:hover { opacity: 1; }
 
-        /* ── Stat cards ────────────────────────── */
-        .stat-row {
-            display: grid;
-            grid-template-columns: repeat(3, 1fr);
-            gap: 12px;
-        }
+        .stat-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
         .stat-card {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: var(--r);
-            padding: 14px 16px;
-            box-shadow: var(--sh);
+            background: var(--surface); border: 1px solid var(--border);
+            border-radius: var(--r); padding: 14px 16px; box-shadow: var(--sh);
             position: relative; overflow: hidden;
         }
-        .stat-card::before {
-            content: '';
-            position: absolute; top: 0; left: 0; right: 0; height: 3px;
-            border-radius: var(--r) var(--r) 0 0;
-        }
+        .stat-card::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px; border-radius: var(--r) var(--r) 0 0; }
         .stat-card.amber::before { background: var(--amber); }
         .stat-card.blue::before  { background: var(--blue); }
         .stat-card.cyan::before  { background: var(--cyan); }
-
-        .stat-ico {
-            width: 34px; height: 34px; border-radius: 8px;
-            display: flex; align-items: center; justify-content: center;
-            font-size: 13px; margin-bottom: 10px;
-        }
+        .stat-ico { width: 34px; height: 34px; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 13px; margin-bottom: 10px; }
         .stat-card.amber .stat-ico { background: var(--amber-bg); color: var(--amber); }
         .stat-card.blue  .stat-ico { background: var(--blue-bg);  color: var(--blue);  }
         .stat-card.cyan  .stat-ico { background: var(--cyan-bg);  color: var(--cyan);  }
-
         .stat-lbl { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--t4); margin-bottom: 3px; }
         .stat-val { font-size: 1.4rem; font-weight: 800; color: var(--t1); letter-spacing: -.02em; line-height: 1; }
         .stat-card.amber .stat-val { color: var(--amber); }
         .stat-card.blue  .stat-val { color: var(--blue);  }
 
-        /* ── Main card ─────────────────────────── */
-        .pos-card {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            border-radius: var(--r);
-            box-shadow: var(--sh);
-            overflow: hidden;
-        }
+        .pos-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--r); box-shadow: var(--sh); overflow: hidden; }
 
-        /* ── Bulk bar ──────────────────────────── */
         .bulk-bar {
-            display: none;
-            align-items: center; justify-content: space-between;
-            padding: 10px 18px;
-            background: var(--blue-bg);
-            border-bottom: 1px solid var(--blue-b);
+            display: none; align-items: center; justify-content: space-between;
+            padding: 10px 18px; background: var(--blue-bg); border-bottom: 1px solid var(--blue-b);
             gap: 10px; flex-wrap: wrap;
         }
         .bulk-bar.active { display: flex; }
-        .bulk-bar-left {
-            display: flex; align-items: center; gap: 8px;
-            font-size: .875rem; font-weight: 600; color: var(--blue);
-        }
+        .bulk-bar-left { display: flex; align-items: center; gap: 8px; font-size: .875rem; font-weight: 600; color: var(--blue); }
         .bulk-bar-right { display: flex; gap: 7px; }
 
-        /* ── Buttons ───────────────────────────── */
         .btn-pos {
             display: inline-flex; align-items: center; gap: 6px;
-            height: 32px; padding: 0 14px;
-            border: none; border-radius: var(--rs);
+            height: 32px; padding: 0 14px; border: none; border-radius: var(--rs);
             font-family: inherit; font-size: .8125rem; font-weight: 600;
-            cursor: pointer; transition: all .15s; text-decoration: none;
-            white-space: nowrap;
+            cursor: pointer; transition: all .15s; text-decoration: none; white-space: nowrap;
         }
         .btn-green  { background: var(--green); color: #fff; }
         .btn-green:hover  { background: #047857; color: #fff; }
-        .btn-ghost {
-            background: var(--surface); color: var(--t2);
-            border: 1.5px solid var(--border);
-        }
+        .btn-ghost { background: var(--surface); color: var(--t2); border: 1.5px solid var(--border); }
         .btn-ghost:hover { background: var(--s2); border-color: #9ca3af; color: var(--t1); }
-        .btn-ghost-blue {
-            background: var(--blue-bg); color: var(--blue);
-            border: 1.5px solid var(--blue-b);
-        }
-        .btn-ghost-blue:hover { background: #dbeafe; }
 
-        /* ── Table toolbar ─────────────────────── */
         .tbl-toolbar {
-            display: flex; align-items: center;
-            justify-content: space-between;
-            padding: 12px 18px;
-            border-bottom: 1px solid var(--bsoft);
-            flex-wrap: wrap; gap: 8px;
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 12px 18px; border-bottom: 1px solid var(--bsoft); flex-wrap: wrap; gap: 8px;
         }
-        .tbl-toolbar-left { display: flex; align-items: center; gap: 10px; }
+        .tbl-toolbar-left, .tbl-toolbar-right { display: flex; align-items: center; gap: 10px; }
 
         .pending-pill {
             display: inline-flex; align-items: center; gap: 5px;
@@ -258,49 +225,35 @@ include 'navbar.php';
             border-radius: 20px; padding: 3px 12px;
             font-size: .76rem; font-weight: 700; color: var(--amber);
         }
-        .pending-dot {
-            width: 7px; height: 7px; border-radius: 50%;
-            background: var(--amber);
-            animation: pulse 2s infinite;
-        }
-        @keyframes pulse {
-            0%,100% { opacity:1; transform:scale(1); }
-            50%      { opacity:.5; transform:scale(1.3); }
-        }
+        .pending-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--amber); animation: pulse 2s infinite; }
+        @keyframes pulse { 0%,100% { opacity:1; transform:scale(1); } 50% { opacity:.5; transform:scale(1.3); } }
 
-        /* ── Table ─────────────────────────────── */
+        /* ── Per-page selector ─────────────────── */
+        .limit-wrap { display: flex; align-items: center; gap: 6px; font-size: .8rem; color: var(--t3); }
+        .limit-select {
+            height: 30px; padding: 0 28px 0 10px;
+            border: 1.5px solid var(--border); border-radius: var(--rs);
+            font-family: inherit; font-size: .8rem; font-weight: 600; color: var(--t1);
+            background: var(--surface); cursor: pointer;
+        }
+        .limit-select:focus { outline: none; border-color: var(--blue); }
+
         .pos-tbl { width: 100%; border-collapse: collapse; }
         .pos-tbl thead th {
-            padding: 9px 14px;
-            font-size: .72rem; font-weight: 700;
+            padding: 9px 14px; font-size: .72rem; font-weight: 700;
             text-transform: uppercase; letter-spacing: .07em;
             color: var(--t4); background: var(--s2);
-            border-bottom: 1px solid var(--border);
-            white-space: nowrap; text-align: left;
+            border-bottom: 1px solid var(--border); white-space: nowrap; text-align: left;
         }
         .pos-tbl thead th:first-child { padding-left: 18px; }
-        .pos-tbl thead th.text-right  { text-align: right; }
-        .pos-tbl thead th.text-center { text-align: center; }
-
-        .pos-tbl tbody td {
-            padding: 11px 14px;
-            font-size: .875rem; color: var(--t2);
-            border-bottom: 1px solid var(--bsoft);
-            vertical-align: middle;
-        }
+        .pos-tbl tbody td { padding: 11px 14px; font-size: .875rem; color: var(--t2); border-bottom: 1px solid var(--bsoft); vertical-align: middle; }
         .pos-tbl tbody td:first-child { padding-left: 18px; }
         .pos-tbl tbody tr:last-child td { border-bottom: none; }
         .pos-tbl tbody tr:hover td { background: #fafbff; }
         .pos-tbl tbody tr.row-selected td { background: var(--blue-bg); }
 
-        /* ── Checkbox ──────────────────────────── */
-        .cb-wrap {
-            width: 18px; height: 18px;
-            accent-color: var(--blue);
-            cursor: pointer;
-        }
+        .cb-wrap { width: 18px; height: 18px; accent-color: var(--blue); cursor: pointer; }
 
-        /* ── Order ID ──────────────────────────── */
         .order-id {
             display: inline-flex; align-items: center;
             background: var(--s2); border: 1px solid var(--border);
@@ -308,10 +261,8 @@ include 'navbar.php';
             font-size: .82rem; font-weight: 700; color: var(--t1);
             font-family: 'DM Mono', monospace;
         }
-
         .cust-name  { font-weight: 600; color: var(--t1); }
         .cust-phone { font-family: 'DM Mono', monospace; font-size: .8rem; color: var(--t3); }
-
         .item-badge {
             display: inline-flex; align-items: center; justify-content: center;
             background: var(--s2); border: 1px solid var(--border);
@@ -319,24 +270,14 @@ include 'navbar.php';
             font-size: .78rem; font-weight: 600; color: var(--t3);
             font-family: 'DM Mono', monospace;
         }
-
-        .amount-val {
-            font-family: 'DM Mono', monospace;
-            font-size: .9rem; font-weight: 700; color: var(--t1);
-        }
-
+        .amount-val { font-family: 'DM Mono', monospace; font-size: .9rem; font-weight: 700; color: var(--t1); }
         .date-val { font-size: .8rem; color: var(--t3); }
 
-        /* ── Action buttons ────────────────────── */
         .act-group { display: flex; gap: 5px; justify-content: flex-end; }
-
         .act-btn {
             display: inline-flex; align-items: center; justify-content: center;
-            width: 30px; height: 30px;
-            border-radius: var(--rs);
-            border: 1.5px solid;
-            font-size: .75rem; cursor: pointer;
-            transition: all .15s; text-decoration: none;
+            width: 30px; height: 30px; border-radius: var(--rs); border: 1.5px solid;
+            font-size: .75rem; cursor: pointer; transition: all .15s; text-decoration: none;
             background: var(--surface);
         }
         .act-btn.view  { border-color: var(--blue-b);  color: var(--blue);  }
@@ -346,10 +287,7 @@ include 'navbar.php';
         .act-btn.paid  { border-color: var(--green-b); color: var(--green); }
         .act-btn.paid:hover  { background: var(--green-bg); }
 
-        /* ── Empty state ───────────────────────── */
-        .empty-state {
-            text-align: center; padding: 64px 20px; color: var(--t4);
-        }
+        .empty-state { text-align: center; padding: 64px 20px; color: var(--t4); }
         .empty-ico {
             width: 64px; height: 64px; border-radius: 50%;
             background: var(--green-bg); border: 2px solid var(--green-b);
@@ -359,15 +297,27 @@ include 'navbar.php';
         .empty-state h4 { font-size: 1.0625rem; font-weight: 700; color: var(--green); margin-bottom: 6px; }
         .empty-state p  { font-size: .875rem; margin-bottom: 20px; }
 
-        /* ── Card footer ───────────────────────── */
+        /* ── Card footer + pagination ──────────── */
         .card-foot {
-            display: flex; align-items: center;
-            padding: 12px 18px;
-            background: var(--s2);
-            border-top: 1px solid var(--border);
+            display: flex; align-items: center; justify-content: space-between;
+            padding: 12px 18px; background: var(--s2); border-top: 1px solid var(--border);
+            gap: 10px; flex-wrap: wrap;
         }
+        .page-info { font-size: .8rem; color: var(--t3); }
+        .page-info strong { color: var(--t1); }
+        .pager { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+        .pg {
+            min-width: 32px; height: 32px; padding: 0 9px;
+            display: inline-flex; align-items: center; justify-content: center;
+            border: 1.5px solid var(--border); border-radius: var(--rs);
+            background: var(--surface); color: var(--t2);
+            font-size: .8rem; font-weight: 600; text-decoration: none; transition: all .15s;
+        }
+        .pg:hover { border-color: var(--blue-b); color: var(--blue); background: var(--blue-bg); }
+        .pg.active { background: var(--blue); border-color: var(--blue); color: #fff; pointer-events: none; }
+        .pg.disabled { opacity: .4; pointer-events: none; }
+        .pg-gap { color: var(--t4); padding: 0 4px; font-size: .8rem; }
 
-        /* ── Responsive ────────────────────────── */
         @media (max-width: 991.98px) {
             .page-shell { margin-left: 0; }
             .top-bar    { top: 52px; }
@@ -383,7 +333,6 @@ include 'navbar.php';
 
 <div class="page-shell">
 
-    <!-- Top Bar -->
     <header class="top-bar">
         <div class="tb-ico"><i class="fas fa-clock"></i></div>
         <div>
@@ -402,7 +351,6 @@ include 'navbar.php';
 
     <div class="main">
 
-        <!-- Flash alerts -->
         <?php if (isset($_GET['success'])): ?>
         <div class="pos-alert success" id="flashAlert">
             <i class="fas fa-circle-check" style="font-size:.9rem;flex-shrink:0;"></i>
@@ -419,9 +367,8 @@ include 'navbar.php';
         </div>
         <?php endif; ?>
 
-        <?php if (empty($unpaidOrders)): ?>
+        <?php if ($totalOrders === 0): ?>
 
-        <!-- Empty state -->
         <div class="pos-card">
             <div class="empty-state">
                 <div class="empty-ico"><i class="fas fa-circle-check"></i></div>
@@ -435,37 +382,38 @@ include 'navbar.php';
 
         <?php else: ?>
 
-        <!-- Stat cards -->
+        <!-- Stat cards (all pending orders, not just this page) -->
         <div class="stat-row">
             <div class="stat-card amber">
                 <div class="stat-ico"><i class="fas fa-clock"></i></div>
                 <div class="stat-lbl">Pending Orders</div>
-                <div class="stat-val"><?= count($unpaidOrders) ?></div>
+                <div class="stat-val"><?= number_format($totalOrders) ?></div>
             </div>
             <div class="stat-card blue">
                 <div class="stat-ico"><i class="fas fa-money-bill-wave"></i></div>
                 <div class="stat-lbl">Total Pending Amount</div>
-                <div class="stat-val">৳<?= number_format(array_sum(array_column($unpaidOrders, 'calculated_total')), 0) ?></div>
+                <div class="stat-val">৳<?= number_format($totalAmount, 0) ?></div>
             </div>
             <div class="stat-card cyan">
                 <div class="stat-ico"><i class="fas fa-calculator"></i></div>
                 <div class="stat-lbl">Average Order Value</div>
                 <div class="stat-val" style="color:var(--cyan);">
-                    ৳<?= number_format(array_sum(array_column($unpaidOrders, 'calculated_total')) / count($unpaidOrders), 0) ?>
+                    ৳<?= number_format($totalAmount / $totalOrders, 0) ?>
                 </div>
             </div>
         </div>
 
-        <!-- Orders table card -->
         <div class="pos-card">
 
-            <form method="POST" id="bulkPaymentForm">
+            <form method="POST" id="bulkPaymentForm" action="<?= htmlspecialchars(pageUrl($page, $limit)) ?>">
+                <input type="hidden" name="page"  value="<?= $page ?>">
+                <input type="hidden" name="limit" value="<?= $limit ?>">
 
                 <!-- Bulk actions bar -->
                 <div class="bulk-bar" id="bulkActionsBar">
                     <div class="bulk-bar-left">
                         <i class="fas fa-square-check" style="font-size:.85rem;"></i>
-                        <span id="selectedCount">0</span> order(s) selected
+                        <span id="selectedCount">0</span> order(s) selected on this page
                     </div>
                     <div class="bulk-bar-right">
                         <button type="button" class="btn-pos btn-ghost" onclick="clearSelection()">
@@ -484,9 +432,22 @@ include 'navbar.php';
                     <div class="tbl-toolbar-left">
                         <span class="pending-pill">
                             <span class="pending-dot"></span>
-                            <?= count($unpaidOrders) ?> Pending
+                            <?= number_format($totalOrders) ?> Pending
                         </span>
-                        <span style="font-size:.8rem;color:var(--t4);">Select orders to bulk mark as paid</span>
+                        <span style="font-size:.8rem;color:var(--t4);">
+                            Page <?= $page ?> of <?= $totalPages ?> · Select orders on this page to mark as paid
+                        </span>
+                    </div>
+                    <div class="tbl-toolbar-right">
+                        <label class="limit-wrap" for="limitSelect">
+                            Show
+                            <select id="limitSelect" class="limit-select" onchange="changeLimit(this.value)">
+                                <?php foreach ($allowedLimits as $l): ?>
+                                <option value="<?= $l ?>" <?= $l === $limit ? 'selected' : '' ?>><?= $l ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            per page
+                        </label>
                     </div>
                 </div>
 
@@ -497,56 +458,49 @@ include 'navbar.php';
                             <tr>
                                 <th style="width:40px;">
                                     <input type="checkbox" class="cb-wrap" id="selectAll"
+                                           title="Select all orders on this page"
                                            onchange="toggleSelectAll(this)">
                                 </th>
                                 <th>Order</th>
                                 <th>Customer</th>
                                 <th>Phone</th>
-                                <th class="text-center">Items</th>
-                                <th class="text-right" style="text-align:right;padding-right:18px;">Amount (৳)</th>
+                                <th style="text-align:center;">Items</th>
+                                <th style="text-align:right;padding-right:18px;">Amount (৳)</th>
                                 <th>Date</th>
                                 <th style="text-align:right;padding-right:18px;">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                         <?php foreach ($unpaidOrders as $order): ?>
-                        <tr id="row-<?= $order['order_id'] ?>">
+                        <tr id="row-<?= (int)$order['order_id'] ?>">
                             <td>
                                 <input type="checkbox"
                                        class="cb-wrap order-select"
                                        name="order_ids[]"
-                                       value="<?= $order['order_id'] ?>"
+                                       value="<?= (int)$order['order_id'] ?>"
+                                       data-amount="<?= (float)$order['calculated_total'] ?>"
                                        onchange="updateBulkActions()">
                             </td>
-                            <td>
-                                <span class="order-id">#<?= htmlspecialchars($order['order_id']) ?></span>
-                            </td>
+                            <td><span class="order-id">#<?= htmlspecialchars($order['order_id']) ?></span></td>
                             <td><span class="cust-name"><?= htmlspecialchars($order['customer_name']) ?></span></td>
                             <td><span class="cust-phone"><?= htmlspecialchars($order['customer_phone']) ?></span></td>
-                            <td style="text-align:center;">
-                                <span class="item-badge"><?= $order['item_count'] ?></span>
-                            </td>
+                            <td style="text-align:center;"><span class="item-badge"><?= (int)$order['item_count'] ?></span></td>
                             <td style="text-align:right;padding-right:18px;">
                                 <span class="amount-val"><?= number_format($order['calculated_total'], 2) ?></span>
                             </td>
-                            <td>
-                                <span class="date-val"><?= date('d M Y', strtotime($order['created_at'])) ?></span>
-                            </td>
+                            <td><span class="date-val"><?= date('d M Y', strtotime($order['created_at'])) ?></span></td>
                             <td style="padding-right:18px;">
                                 <div class="act-group">
-                                    <a href="bill.php?id=<?= $order['order_id'] ?>"
-                                       class="act-btn view" title="View Details">
+                                    <a href="bill.php?id=<?= (int)$order['order_id'] ?>" class="act-btn view" title="View Details">
                                         <i class="fas fa-eye"></i>
                                     </a>
-                                    <button onclick="printOrder(<?= $order['order_id'] ?>)"
-                                            type="button"
+                                    <button onclick="printOrder(<?= (int)$order['order_id'] ?>)" type="button"
                                             class="act-btn print" title="Print Receipt">
                                         <i class="fas fa-print"></i>
                                     </button>
-                                    <a href="unpaid_bills.php?mark_paid=<?= $order['order_id'] ?>"
-                                       class="act-btn paid"
-                                       title="Mark as Paid"
-                                       onclick="return confirm('Mark order #<?= $order['order_id'] ?> as paid?');">
+                                    <a href="<?= htmlspecialchars(pageUrl($page, $limit, ['mark_paid' => (int)$order['order_id']])) ?>"
+                                       class="act-btn paid" title="Mark as Paid"
+                                       onclick="return confirm('Mark order #<?= (int)$order['order_id'] ?> as paid?');">
                                         <i class="fas fa-check"></i>
                                     </a>
                                 </div>
@@ -559,75 +513,98 @@ include 'navbar.php';
 
             </form>
 
-            <!-- Footer -->
+            <!-- Footer with pagination -->
             <div class="card-foot">
+                <div class="page-info">
+                    Showing <strong><?= number_format($showFrom) ?>–<?= number_format($showTo) ?></strong>
+                    of <strong><?= number_format($totalOrders) ?></strong>
+                    · This page: <strong>৳<?= number_format($pageAmount, 0) ?></strong>
+                </div>
+
+                <?php if ($totalPages > 1): ?>
+                <nav class="pager">
+                    <a class="pg <?= $page <= 1 ? 'disabled' : '' ?>" href="<?= htmlspecialchars(pageUrl(1, $limit)) ?>" title="First">
+                        <i class="fas fa-angles-left" style="font-size:.65rem;"></i>
+                    </a>
+                    <a class="pg <?= $page <= 1 ? 'disabled' : '' ?>" href="<?= htmlspecialchars(pageUrl(max(1, $page - 1), $limit)) ?>" title="Previous">
+                        <i class="fas fa-angle-left" style="font-size:.7rem;"></i>
+                    </a>
+                    <?php
+                    $start = max(1, $page - 2);
+                    $end   = min($totalPages, $page + 2);
+                    if ($start > 1) echo '<span class="pg-gap">…</span>';
+                    for ($p = $start; $p <= $end; $p++):
+                    ?>
+                        <a class="pg <?= $p === $page ? 'active' : '' ?>" href="<?= htmlspecialchars(pageUrl($p, $limit)) ?>"><?= $p ?></a>
+                    <?php endfor;
+                    if ($end < $totalPages) echo '<span class="pg-gap">…</span>';
+                    ?>
+                    <a class="pg <?= $page >= $totalPages ? 'disabled' : '' ?>" href="<?= htmlspecialchars(pageUrl(min($totalPages, $page + 1), $limit)) ?>" title="Next">
+                        <i class="fas fa-angle-right" style="font-size:.7rem;"></i>
+                    </a>
+                    <a class="pg <?= $page >= $totalPages ? 'disabled' : '' ?>" href="<?= htmlspecialchars(pageUrl($totalPages, $limit)) ?>" title="Last">
+                        <i class="fas fa-angles-right" style="font-size:.65rem;"></i>
+                    </a>
+                </nav>
+                <?php endif; ?>
+
                 <a href="reports.php" class="btn-pos btn-ghost" style="height:34px;">
                     <i class="fas fa-chart-bar" style="font-size:.65rem;"></i> Sales Reports
                 </a>
             </div>
 
-        </div><!-- /pos-card -->
+        </div>
         <?php endif; ?>
 
-    </div><!-- /main -->
-</div><!-- /page-shell -->
+    </div>
+</div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.2/js/bootstrap.bundle.min.js"></script>
 <script>
+    // Select all = only the orders rendered on this page
     function toggleSelectAll(checkbox) {
         document.querySelectorAll('.order-select').forEach(cb => {
             cb.checked = checkbox.checked;
-            cb.closest('tr').classList.toggle('row-selected', checkbox.checked);
         });
         updateBulkActions();
     }
 
     function updateBulkActions() {
-        const selected = document.querySelectorAll('.order-select:checked');
-        const total    = document.querySelectorAll('.order-select').length;
-        const count    = selected.length;
-        const bar      = document.getElementById('bulkActionsBar');
+        const all       = document.querySelectorAll('.order-select');
+        const count     = document.querySelectorAll('.order-select:checked').length;
         const selectAll = document.getElementById('selectAll');
 
         document.getElementById('selectedCount').textContent = count;
-        bar.classList.toggle('active', count > 0);
+        document.getElementById('bulkActionsBar').classList.toggle('active', count > 0);
 
-        // Row highlight
-        document.querySelectorAll('.order-select').forEach(cb => {
-            cb.closest('tr').classList.toggle('row-selected', cb.checked);
-        });
+        all.forEach(cb => cb.closest('tr').classList.toggle('row-selected', cb.checked));
 
-        if (count === 0) {
-            selectAll.checked = false;
-            selectAll.indeterminate = false;
-        } else if (count === total) {
-            selectAll.checked = true;
-            selectAll.indeterminate = false;
-        } else {
-            selectAll.checked = false;
-            selectAll.indeterminate = true;
-        }
+        selectAll.checked       = count > 0 && count === all.length;
+        selectAll.indeterminate = count > 0 && count < all.length;
     }
 
     function clearSelection() {
-        document.querySelectorAll('.order-select').forEach(cb => {
-            cb.checked = false;
-            cb.closest('tr').classList.remove('row-selected');
-        });
-        document.getElementById('selectAll').checked = false;
+        document.querySelectorAll('.order-select').forEach(cb => cb.checked = false);
         updateBulkActions();
     }
 
     function confirmBulkPayment() {
-        const count = document.querySelectorAll('.order-select:checked').length;
-        if (count === 0) { alert('Please select at least one order.'); return false; }
-        return confirm(`Mark ${count} order(s) as paid?`);
+        const selected = document.querySelectorAll('.order-select:checked');
+        if (selected.length === 0) { alert('Please select at least one order.'); return false; }
+        let sum = 0;
+        selected.forEach(cb => sum += parseFloat(cb.dataset.amount || 0));
+        return confirm(`Mark ${selected.length} order(s) on this page as paid?\nTotal: ৳${sum.toLocaleString('en-IN', {maximumFractionDigits: 0})}`);
+    }
+
+    function changeLimit(limit) {
+        // Changing page size resets to page 1
+        window.location.href = 'unpaid_bills.php?page=1&limit=' + encodeURIComponent(limit);
     }
 
     function printOrder(orderId) {
         const w = window.open(
             'print_order.php?id=' + orderId,
-            'Print Order #' + orderId,
+            'PrintOrder' + orderId,
             'width=400,height=600,scrollbars=yes,resizable=yes'
         );
         if (w) { w.focus(); }
@@ -637,8 +614,10 @@ include 'navbar.php';
     // Auto-dismiss flash alert after 5s
     setTimeout(() => {
         const a = document.getElementById('flashAlert');
-        if (a) a.style.transition = 'opacity .4s', a.style.opacity = '0',
-               setTimeout(() => a.remove(), 400);
+        if (!a) return;
+        a.style.transition = 'opacity .4s';
+        a.style.opacity = '0';
+        setTimeout(() => a.remove(), 400);
     }, 5000);
 </script>
 </body>
