@@ -62,12 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $lab) {
         if ($d = $st->get_result()->fetch_assoc()) $errors[] = 'Serial No. is already registered to machine “' . $d['machine_no'] . '” of ' . $d['customer_name'] . '.';
         $st->close();
     }
-    if (!$errors && $form['model_no'] !== '') {                // model numbers are unique across ALL labs (Machine No. may repeat)
-        $st = $conn->prepare("SELECT m.machine_no, l.customer_name FROM gold_testing_lab_customers_machine m JOIN gold_testing_lab_customers l ON l.id = m.customer_id WHERE m.model_no = ? AND m.id <> ? LIMIT 1");
-        $st->bind_param("si", $form['model_no'], $form['id']); $st->execute();
-        if ($d = $st->get_result()->fetch_assoc()) $errors[] = 'Model No. is already registered to machine “' . $d['machine_no'] . '” of ' . $d['customer_name'] . '.';
-        $st->close();
-    }
+    // Machine No. and Model No. may repeat (same lab or different labs) — only Serial No. must be unique.
 
     if (!$errors) {
         $nn = fn(string $v) => $v === '' ? null : $v;
@@ -86,8 +81,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && $lab) {
             header('Location: gold_lab_machines.php?lab=' . (int)$lab['id'] . '&msg=' . $done);   // stay on this laboratory
             exit;
         } catch (Throwable $e) {
-            if ((int)$e->getCode() === 1062) $errors[] = 'Serial No. or Model No. already exists.';
-            else { error_log('gold machine save failed: ' . $e->getMessage()); $errors[] = 'The machine could not be saved. Nothing was changed — please try again.'; }
+            if ((int)$e->getCode() === 1062) {
+                error_log('gold machine duplicate key: ' . $e->getMessage());
+                $errors[] = stripos($e->getMessage(), 'uq_gtlcm_serial') !== false
+                    ? 'Serial No. already exists.'
+                    : 'A database rule is blocking this save (duplicate value). Please contact the administrator.';
+            } else { error_log('gold machine save failed: ' . $e->getMessage()); $errors[] = 'The machine could not be saved. Nothing was changed — please try again.'; }
         }
     }
     $modalOpen = true;
