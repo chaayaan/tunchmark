@@ -12,8 +12,6 @@ $cards = [
     ['quotation_list.php',              'fa-file-signature',       'Quotations',       'Machine and software quotations',         'blue'],
     ['conveyance_list.php',             'fa-route',                'Conveyance Bills', 'Engineer travel and conveyance',          'amber'],
     ['gold_labs_list.php',              'fa-flask-vial',           'Gold Testing Labs','Client laboratories: add, edit, history', 'blue'],
-    ['gold_lab_machines.php',           'fa-microchip',            'Lab Machines',     'Machines installed at each laboratory',   'red'],
-    ['gold_lab_history.php',            'fa-clock-rotate-left',    'All Labs History', 'Every report and bill of every laboratory', 'violet'],
     ['machines_report_action_list.php', 'fa-list-check',           'Report Actions',   'Action checklist used in reports',        'green'],
 ];
 ?>
