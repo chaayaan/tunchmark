@@ -300,7 +300,7 @@ if ($is_blocked) {
                 </a>
                 <a class="nb-link <?= in_array($nbPage, $engItems['billing']) ? 'nb-active' : '' ?>"
                    href="machines_billing_list.php">
-                    <i class="fas fa-file-invoice-dollar"></i><span>Annual Maintenance Schedule Bills Report</span>
+                    <i class="fas fa-file-invoice-dollar"></i><span>Bills Report</span>
                 </a>
                 <a class="nb-link <?= in_array($nbPage, $engItems['quotations']) ? 'nb-active' : '' ?>"
                    href="quotation_list.php">

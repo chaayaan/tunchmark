@@ -8,7 +8,7 @@ if (!function_exists('h')) { function h($v): string { return htmlspecialchars((s
 // Navigation only: no queries, no counts, no charts.
 $cards = [
     ['machines_report_list.php',        'fa-screwdriver-wrench',   'Service/Installation Report', 'Installation and service reports', 'violet'],
-    ['machines_billing_list.php',       'fa-file-invoice-dollar',  'Annual Maintenance Schedule Bills Report', 'Annual maintenance bills', 'teal'],
+    ['machines_billing_list.php',       'fa-file-invoice-dollar',  'Bills Report', 'Annual maintenance bills', 'teal'],
     ['quotation_list.php',              'fa-file-signature',       'Quotations',       'Machine and software quotations',         'blue'],
     ['conveyance_list.php',             'fa-route',                'Conveyance Bills', 'Engineer travel and conveyance',          'amber'],
     ['gold_labs_list.php',              'fa-flask-vial',           'Gold Testing Labs','Client laboratories: add, edit, history', 'blue'],
