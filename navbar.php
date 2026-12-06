@@ -318,14 +318,14 @@ if ($is_blocked) {
                    href="gold_labs_list.php">
                     <i class="fas fa-flask-vial"></i><span>Gold Testing Labs</span>
                 </a>
-                <a class="nb-link <?= in_array($nbPage, $engItems['machines']) ? 'nb-active' : '' ?>"
+                <!-- <a class="nb-link <?= in_array($nbPage, $engItems['machines']) ? 'nb-active' : '' ?>"
                    href="gold_lab_machines.php">
                     <i class="fas fa-microchip"></i><span>Lab Machines</span>
                 </a>
                 <a class="nb-link <?= $nbHistAll ? 'nb-active' : '' ?>"
                    href="gold_lab_history.php">
                     <i class="fas fa-clock-rotate-left"></i><span>All Labs History</span>
-                </a>
+                </a> -->
             </div>
         </div>
         <?php endif; ?>
