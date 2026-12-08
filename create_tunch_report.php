@@ -1,7 +1,78 @@
 <?php
 require 'auth.php';
 require 'mydb.php';
-require 'huid_helper.php';
+
+// ══════════════════════════════════════════════════════════════════════════
+//  HUID HELPERS (merged from huid_helper.php)
+//  6-char code from a 57-symbol safe charset (no 0/O/1/I/l confusion).
+//  Capacity: 57^6 = 34,296,447,249 codes.
+// ══════════════════════════════════════════════════════════════════════════
+if (!defined('HUID_CHARSET')) define('HUID_CHARSET', '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz');
+if (!defined('HUID_LENGTH'))  define('HUID_LENGTH', 6);
+
+function numberToHuid($number, $charset = HUID_CHARSET, $length = HUID_LENGTH) {
+    $base = strlen($charset);
+    if ($number < 1 || $number >= pow($base, $length)) {
+        throw new RuntimeException("Report id {$number} is out of HUID range.");
+    }
+    $huid = '';
+    for ($i = 0; $i < $length; $i++) {
+        $huid = $charset[$number % $base] . $huid;
+        $number = intdiv($number, $base);
+    }
+    return $huid;
+}
+
+/** Writes the HUID for an existing report row. Throws on any failure. */
+function assignHuid($conn, $report_id) {
+    $huid = numberToHuid($report_id);
+    $stmt = mysqli_prepare($conn, "UPDATE customer_reports SET huid = ? WHERE id = ?");
+    if (!$stmt) throw new RuntimeException('HUID prepare failed: ' . mysqli_error($conn));
+    mysqli_stmt_bind_param($stmt, "si", $huid, $report_id);
+    if (!mysqli_stmt_execute($stmt)) {
+        $err = mysqli_stmt_error($stmt);
+        mysqli_stmt_close($stmt);
+        throw new RuntimeException('HUID update failed: ' . $err);
+    }
+    mysqli_stmt_close($stmt);
+
+    // Confirm it really got stored
+    $chk = mysqli_prepare($conn, "SELECT huid FROM customer_reports WHERE id = ?");
+    mysqli_stmt_bind_param($chk, "i", $report_id);
+    mysqli_stmt_execute($chk);
+    $row = mysqli_fetch_assoc(mysqli_stmt_get_result($chk));
+    mysqli_stmt_close($chk);
+    if (!$row || $row['huid'] !== $huid) {
+        throw new RuntimeException("HUID was not stored for report {$report_id}.");
+    }
+    return $huid;
+}
+
+/**
+ * Runs the report INSERT and assigns its HUID in ONE transaction.
+ * Either both succeed (returns the new report id) or both are rolled
+ * back (throws) - so you never get a report without a HUID.
+ */
+function insertReportWithHuid($conn, $sql, $types, array $params) {
+    mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT); // errors -> exceptions
+    mysqli_begin_transaction($conn);
+    try {
+        $stmt = mysqli_prepare($conn, $sql);
+        mysqli_stmt_bind_param($stmt, $types, ...$params);
+        mysqli_stmt_execute($stmt);
+        $report_id = (int) mysqli_insert_id($conn);
+        mysqli_stmt_close($stmt);
+
+        if ($report_id <= 0) throw new RuntimeException('Insert did not return a report id.');
+
+        assignHuid($conn, $report_id);
+        mysqli_commit($conn);
+        return $report_id;
+    } catch (Throwable $e) {
+        mysqli_rollback($conn);
+        throw $e;
+    }
+}
 
 $GOLD_ELEMENTS   = ['Silver','Platinum','Bismuth','Copper','Palladium','Nickel','Zinc','Antimony','Indium','Cadmium','Iron','Titanium','Iridium','Tin','Ruthenium','Rhodium','Lead','Vanadium','Cobalt','Osmium','Manganese'];
 $SILVER_ELEMENTS = ['Copper','Palladium','Nickel','Zinc','Antimony','Indium','Cadmium','Iron','Titanium','Iridium','Tin','Ruthenium','Rhodium','Lead','Vanadium','Cobalt','Osmium','Manganese'];
@@ -127,6 +198,31 @@ if (isset($_POST['submit_report'])) {
         }
     }
 
+    // ── Create report + HUID (atomic) ─────────────────────────────────────
+    if (!$php_composition_error && !$upload_error) {
+        $sql = "INSERT INTO `customer_reports`
+            (order_id, customer_name, item_name, service_name, weight,
+             gold_purity_percent, silver_purity_percent, karat,
+             " . implode(', ', $elementCols) . ",
+             gold, joint, hallmark, address)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?,
+                    " . implode(', ', array_fill(0, count($elementCols), '?')) . ",
+                    ?, ?, NULL, NULL)";
+        $types  = 'isssdddd' . $elementTypes . 'dd';
+        $params = array_merge(
+            [$order_id, $customer_name, $item_name, $service_name, $weight,
+             $gold_purity_percent, $silver_purity_percent, $karat],
+            $elementVals, [$gold_val, $joint_val]
+        );
+        try {
+            $report_id = insertReportWithHuid($conn, $sql, $types, $params);
+        } catch (Throwable $e) {
+            error_log('Tunch report create failed: ' . $e->getMessage());
+            $report_id    = null;
+            $upload_error = "Report could not be created (HUID generation failed). Nothing was saved - please try again.";
+        }
+    }
+
     // ── Re-fetch order/items for error redisplay ──────────────────────────
     $needsRedisplay = $php_composition_error || $upload_error;
     if ($needsRedisplay) {
@@ -147,31 +243,7 @@ if (isset($_POST['submit_report'])) {
         // Carry $php_composition_error or $upload_error into the template
         if ($php_composition_error) $upload_error = $php_composition_error;
     } else {
-        $sql = "INSERT INTO `customer_reports`
-            (order_id, customer_name, item_name, service_name, weight,
-             gold_purity_percent, silver_purity_percent, karat,
-             " . implode(', ', $elementCols) . ",
-             gold, joint, hallmark, address)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?,
-                    " . implode(', ', array_fill(0, count($elementCols), '?')) . ",
-                    ?, ?, NULL, NULL)";
-
-        $stmt   = mysqli_prepare($conn, $sql);
-        $types  = 'isssdddd' . $elementTypes . 'dd';
-        $params = array_merge(
-            [$order_id, $customer_name, $item_name, $service_name, $weight,
-             $gold_purity_percent, $silver_purity_percent, $karat],
-            $elementVals, [$gold_val, $joint_val]
-        );
-        $bp = [$types];
-        foreach ($params as &$p) $bp[] = &$p;
-        call_user_func_array([$stmt, 'bind_param'], $bp);
-        mysqli_stmt_execute($stmt);
-        $report_id = mysqli_insert_id($conn);
-        mysqli_stmt_close($stmt);
-
-        assignHuid($conn, $report_id);
-
+        // Report + HUID already saved atomically above ($report_id)
         $upload_dir = __DIR__ . '/uploads/tunch_reports/';
         if (!is_dir($upload_dir)) mkdir($upload_dir, 0755, true);
 
@@ -205,7 +277,14 @@ if (isset($_GET['report_id'])) {
     mysqli_stmt_execute($stmt);
     $report_data = mysqli_fetch_assoc(mysqli_stmt_get_result($stmt));
     mysqli_stmt_close($stmt);
-    if ($report_data) $report_created = true;
+    if ($report_data) {
+        // Self-heal: older reports saved without a HUID get one now
+        if (empty($report_data['huid'])) {
+            try { $report_data['huid'] = assignHuid($conn, $report_id); }
+            catch (Throwable $e) { error_log('HUID self-heal failed: ' . $e->getMessage()); }
+        }
+        $report_created = true;
+    }
 }
 
 ?>
@@ -929,6 +1008,10 @@ if (isset($_GET['report_id'])) {
                     </td>
                 </tr>
             </table>
+
+            <div style="text-align:center;font-size:11px;color:#374151;margin:6px 0;color:#D97706;">
+                To check the authenticity of this report, scan the QR code or visit <b>www.rajaiswari.com</b> and enter HUID <b><?= htmlspecialchars($report_data['huid'] ?? '') ?></b> to verify this report.
+            </div>
 
         </div>
     </div>
