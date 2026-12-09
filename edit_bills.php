@@ -261,6 +261,16 @@ include 'navbar.php';
         .act-print:hover { background: var(--cyan-bg); }
         .act-edit  { border-color: var(--blue-b);  color: var(--blue);  }
         .act-edit:hover  { background: var(--blue-bg); }
+        .act-del   { border-color: var(--red-b); color: var(--red); }
+        .act-del:hover   { background: var(--red-bg); }
+
+        /* Delete modal */
+        .dm-step { display: none; }
+        .dm-step.active { display: block; }
+        .dm-err { color: var(--red); font-size: .8rem; margin-top: 6px; min-height: 18px; }
+        .dm-dots { display: flex; gap: 6px; justify-content: center; margin-bottom: 14px; }
+        .dm-dots span { width: 28px; height: 4px; border-radius: 2px; background: var(--border); }
+        .dm-dots span.on { background: var(--red); }
 
         /* Empty state */
         .empty-state { text-align: center; padding: 56px 20px; color: var(--t4); }
@@ -481,6 +491,10 @@ include 'navbar.php';
                                    class="act-btn act-edit" title="Edit">
                                     <i class="fas fa-pen"></i>
                                 </a>
+                                <button type="button" class="act-btn act-del" title="Delete"
+                                        onclick="startDelete(<?= (int)$order['order_id'] ?>)">
+                                    <i class="fas fa-trash"></i>
+                                </button>
                             </div>
                         </td>
                     </tr>
@@ -545,7 +559,117 @@ include 'navbar.php';
     </div><!-- /main -->
 </div><!-- /page-shell -->
 
+<!-- Delete confirmation modal -->
+<div class="modal fade" id="deleteModal" tabindex="-1" data-bs-backdrop="static" data-bs-keyboard="false">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h6 class="modal-title" style="font-weight:700;">
+          <i class="fas fa-trash" style="color:var(--red);"></i> Delete Order #<span id="dmOrderId"></span>
+        </h6>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="dm-dots"><span id="dd1"></span><span id="dd2"></span><span id="dd3"></span></div>
+
+        <!-- Step 1: password -->
+        <div class="dm-step" id="dmStep1">
+          <label class="lbl">Enter your password to continue</label>
+          <input type="password" id="dmPassword" class="fc" autocomplete="current-password">
+          <div class="dm-err" id="dmErr"></div>
+        </div>
+
+        <!-- Step 2: first confirmation -->
+        <div class="dm-step" id="dmStep2">
+          <p><strong>Confirmation 1 of 2</strong></p>
+          <p style="color:var(--t3);">Password verified. Do you really want to delete this order and all of its items?</p>
+        </div>
+
+        <!-- Step 3: final confirmation -->
+        <div class="dm-step" id="dmStep3">
+          <p style="color:var(--red);"><strong>Confirmation 2 of 2 — Final</strong></p>
+          <p style="color:var(--t3);">This permanently deletes the order and cannot be undone. Are you absolutely sure?</p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-pos btn-ghost" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn-pos btn-blue" id="dmNext">Verify Password</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.2/js/bootstrap.bundle.min.js"></script>
+<script>
+(function () {
+    let orderId = 0, token = '', step = 1, busy = false;
+    const modalEl = document.getElementById('deleteModal');
+    const modal   = new bootstrap.Modal(modalEl);
+    const nextBtn = document.getElementById('dmNext');
+    const errEl   = document.getElementById('dmErr');
+    const pwEl    = document.getElementById('dmPassword');
+
+    function showStep(n) {
+        step = n;
+        [1, 2, 3].forEach(i => {
+            document.getElementById('dmStep' + i).classList.toggle('active', i === n);
+            document.getElementById('dd' + i).classList.toggle('on', i <= n);
+        });
+        nextBtn.className = 'btn-pos ' + (n === 3 ? 'btn-red' : 'btn-blue');
+        nextBtn.textContent = n === 1 ? 'Verify Password' : n === 2 ? 'Yes, Continue' : 'Delete Permanently';
+        if (n === 1) setTimeout(() => pwEl.focus(), 300);
+    }
+
+    async function post(data) {
+        const fd = new FormData();
+        Object.entries(data).forEach(([k, v]) => fd.append(k, v));
+        const r = await fetch('delete_order.php', { method: 'POST', body: fd, credentials: 'same-origin' });
+        const txt = await r.text();
+        try { return JSON.parse(txt); }
+        catch (e) {
+            console.error('delete_order.php response:', r.status, txt);
+            const hint = r.status === 404 ? 'delete_order.php not found on server (upload it next to edit_bills.php).'
+                       : r.redirected ? 'Session expired or redirected. Please log in again.'
+                       : 'Server error (HTTP ' + r.status + '). Check PHP error log.';
+            return { ok: false, message: hint };
+        }
+    }
+
+    window.startDelete = function (id) {
+        orderId = id; token = ''; pwEl.value = ''; errEl.textContent = '';
+        document.getElementById('dmOrderId').textContent = id;
+        showStep(1);
+        modal.show();
+    };
+
+    pwEl.addEventListener('keydown', e => { if (e.key === 'Enter') nextBtn.click(); });
+    modalEl.addEventListener('hidden.bs.modal', () => { token = ''; pwEl.value = ''; });
+
+    nextBtn.addEventListener('click', async function () {
+        if (busy) return;
+        if (step === 1) {
+            if (!pwEl.value) { errEl.textContent = 'Please enter your password.'; return; }
+            busy = true; nextBtn.disabled = true; errEl.textContent = '';
+            try {
+                const res = await post({ action: 'verify', order_id: orderId, password: pwEl.value });
+                if (res.ok) { token = res.token; pwEl.value = ''; showStep(2); }
+                else errEl.textContent = res.message;
+            } catch (e) { errEl.textContent = 'Network error. Try again.'; }
+            busy = false; nextBtn.disabled = false;
+        } else if (step === 2) {
+            showStep(3);
+        } else {
+            busy = true; nextBtn.disabled = true;
+            try {
+                const res = await post({ action: 'delete', order_id: orderId, token: token });
+                if (res.ok) { modal.hide(); location.reload(); }
+                else { alert(res.message); modal.hide(); }
+            } catch (e) { alert('Network error. Try again.'); }
+            busy = false; nextBtn.disabled = false;
+        }
+    });
+})();
+</script>
 <script>
 function printOrder(orderId) {
     const w = window.open(
