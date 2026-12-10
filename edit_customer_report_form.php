@@ -2,6 +2,54 @@
 require 'auth.php';
 require 'mydb.php';
 
+// ══════════════════════════════════════════════════════════════════════════
+//  HUID HELPERS (same logic as the create report pages)
+//  6-char code from a 57-symbol safe charset. Capacity: 57^6 codes.
+// ══════════════════════════════════════════════════════════════════════════
+if (!defined('HUID_CHARSET')) define('HUID_CHARSET', '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz');
+if (!defined('HUID_LENGTH'))  define('HUID_LENGTH', 6);
+
+if (!function_exists('numberToHuid')) {
+    function numberToHuid($number, $charset = HUID_CHARSET, $length = HUID_LENGTH) {
+        $base = strlen($charset);
+        if ($number < 1 || $number >= pow($base, $length)) {
+            throw new RuntimeException("Report id {$number} is out of HUID range.");
+        }
+        $huid = '';
+        for ($i = 0; $i < $length; $i++) {
+            $huid = $charset[$number % $base] . $huid;
+            $number = intdiv($number, $base);
+        }
+        return $huid;
+    }
+}
+
+if (!function_exists('assignHuid')) {
+    /** Writes the HUID for an existing report row and verifies it. Throws on failure. */
+    function assignHuid($conn, $report_id) {
+        $huid = numberToHuid($report_id);
+        $stmt = mysqli_prepare($conn, "UPDATE customer_reports SET huid = ? WHERE id = ?");
+        if (!$stmt) throw new RuntimeException('HUID prepare failed: ' . mysqli_error($conn));
+        mysqli_stmt_bind_param($stmt, "si", $huid, $report_id);
+        if (!mysqli_stmt_execute($stmt)) {
+            $err = mysqli_stmt_error($stmt);
+            mysqli_stmt_close($stmt);
+            throw new RuntimeException('HUID update failed: ' . $err);
+        }
+        mysqli_stmt_close($stmt);
+
+        $chk = mysqli_prepare($conn, "SELECT huid FROM customer_reports WHERE id = ?");
+        mysqli_stmt_bind_param($chk, "i", $report_id);
+        mysqli_stmt_execute($chk);
+        $row = mysqli_fetch_assoc(mysqli_stmt_get_result($chk));
+        mysqli_stmt_close($chk);
+        if (!$row || $row['huid'] !== $huid) {
+            throw new RuntimeException("HUID was not stored for report {$report_id}.");
+        }
+        return $huid;
+    }
+}
+
 $GOLD_ELEMENTS   = ['Silver','Platinum','Bismuth','Copper','Palladium','Nickel','Zinc','Antimony','Indium','Cadmium','Iron','Titanium','Iridium','Tin','Ruthenium','Rhodium','Lead','Vanadium','Cobalt','Osmium','Manganese'];
 $SILVER_ELEMENTS = ['Copper','Palladium','Nickel','Zinc','Antimony','Indium','Cadmium','Iron','Titanium','Iridium','Tin','Ruthenium','Rhodium','Lead','Vanadium','Cobalt','Osmium','Manganese'];
 $ALL_ELEMENT_COLUMNS = ['silver','platinum','bismuth','copper','palladium','nickel','zinc','antimony','indium','cadmium','iron','titanium','iridium','tin','ruthenium','rhodium','lead','vanadium','cobalt','osmium','manganese','germanium','tungsten','gallium','rhenium'];
@@ -46,8 +94,24 @@ $existingImages = loadExistingImages($conn, $report_id);
 
 $upload_error = null;
 
+// ── Generate HUID (fallback when a report was saved without one) ───────────
+$huid_expected = null;
+try { $huid_expected = numberToHuid($report_id); } catch (Throwable $e) { $huid_error = $e->getMessage(); }
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'generate_huid') {
+    try {
+        assignHuid($conn, $report_id);
+        header('Location: ' . ($isHallmark ? 'create_hallmark_report.php' : 'create_tunch_report.php')
+               . '?report_id=' . $report_id);
+        exit();
+    } catch (Throwable $e) {
+        error_log('Edit page HUID generate failed (report ' . $report_id . '): ' . $e->getMessage());
+        $error_message = 'HUID could not be generated: ' . $e->getMessage();
+    }
+}
+
 // ── Handle form submission ─────────────────────────────────────────────────
-if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') !== 'generate_huid') {
     $customer_name = trim($_POST['customer_name']);
     $address       = trim($_POST['address']       ?? '');
     $manufacturer  = trim($_POST['manufacturer']  ?? '');
@@ -445,6 +509,39 @@ require_once 'navbar.php';
 </div>
 <?php endif; ?>
 
+
+<?php /* ══ HUID CARD ══ */ ?>
+<?php
+    $huid_saved = trim((string)($report['huid'] ?? ''));
+    $huid_ok    = ($huid_expected !== null && $huid_saved === $huid_expected);
+    $view_url   = ($isHallmark ? 'create_hallmark_report.php' : 'create_tunch_report.php') . '?report_id=' . $report_id;
+?>
+<form method="POST" id="huidForm"><input type="hidden" name="action" value="generate_huid"></form>
+<div style="padding:14px 16px 0;">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px 22px;padding:10px 14px;border-radius:var(--rs);border:2px solid <?= $huid_ok ? 'var(--green)' : 'var(--amber)' ?>;background:<?= $huid_ok ? 'var(--green-bg)' : 'rgba(245,158,11,.10)' ?>;">
+        <span style="font-size:.8rem;color:var(--t2);">
+            <i class="fas fa-fingerprint" style="font-size:.75rem;"></i> HUID
+        </span>
+        <span style="font-size:.8rem;color:var(--t2);">Saved:
+            <strong style="font-family:'DM Mono',monospace;color:var(--t1);"><?= $huid_saved !== '' ? htmlspecialchars($huid_saved) : 'Not generated' ?></strong>
+        </span>
+        <?php if ($huid_expected !== null): ?>
+        <span style="font-size:.8rem;color:var(--t2);">Will be:
+            <strong style="font-family:'DM Mono',monospace;color:var(--t1);"><?= htmlspecialchars($huid_expected) ?></strong>
+        </span>
+        <?php endif; ?>
+        <span style="margin-left:auto;">
+        <?php if ($huid_ok): ?>
+            <span style="font-size:.78rem;color:var(--green);font-weight:600;"><i class="fas fa-circle-check"></i> HUID is set</span>
+        <?php elseif ($huid_expected !== null): ?>
+            <button type="submit" form="huidForm" class="btn-pos btn-green" style="height:34px;font-size:.82rem;"
+                    onclick="return confirm('Generate HUID <?= htmlspecialchars($huid_expected) ?> for report #<?= $report_id ?> and open the report?');">
+                <i class="fas fa-wand-magic-sparkles" style="font-size:.7rem;"></i> Generate HUID
+            </button>
+        <?php endif; ?>
+        </span>
+    </div>
+</div>
 
 <?php /* ══ HALLMARK BRANCH ══ */ ?>
 <?php if ($isHallmark): ?>
