@@ -371,7 +371,7 @@ $renderBill = function (array $report, array $items) use ($bank, $fixedNote, $fi
     .pg-cap{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f3f4f6;border:1px solid #cbd5e1;border-bottom:0;border-radius:4px 4px 0 0;padding:8px 12px;font-size:.85rem;}
     .pg-cap .ms-auto{margin-left:auto;display:flex;gap:8px;}
     .paper-wrap{margin:0 auto;}
-    .paper{width:210mm;height:296.6mm;padding:1in 0.5in;background:#fffee6 url('machines_report_letterhead.png') 0 0/100% 100% no-repeat;box-shadow:0 2px 14px rgba(0,0,0,.2);transform-origin:top left;overflow:hidden;box-sizing:border-box;}
+    .paper{width:210mm;height:296.6mm;padding:1in 0.5in;background:#fffee6 url('rajaiswari%20eng%20letterhead.png') 0 0/100% 100% no-repeat;box-shadow:0 2px 14px rgba(0,0,0,.2);transform-origin:top left;overflow:hidden;box-sizing:border-box;}
     .paper.nobg{background:#fff;}
     .sheet{position:relative;width:184mm;font-family:Arial,'Liberation Sans',Helvetica,sans-serif;font-size:12pt;line-height:1.25;color:#000;}
     .sheet *{font-family:inherit;}

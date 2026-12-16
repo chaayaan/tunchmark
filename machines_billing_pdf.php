@@ -102,7 +102,7 @@ $flash = ($_GET['saved'] ?? '') === 'created' ? 'Bill created successfully.' : (
     .stage{flex:1;padding:18px 12px 40px;overflow-x:hidden;}
     .paper-wrap{margin:0 auto;}
     /* A4 sheet with the company letterhead as background; 1 in top/bottom, 0.5 in sides */
-    .paper{width:210mm;height:296.6mm;padding:1in 0.5in;background:#fffee6 url('machines_report_letterhead.png') 0 0/100% 100% no-repeat;box-shadow:0 2px 14px rgba(0,0,0,.2);transform-origin:top left;overflow:hidden;box-sizing:border-box;}
+    .paper{width:210mm;height:296.6mm;padding:1in 0.5in;background:#fffee6 url('rajaiswari%20eng%20letterhead.png') 0 0/100% 100% no-repeat;box-shadow:0 2px 14px rgba(0,0,0,.2);transform-origin:top left;overflow:hidden;box-sizing:border-box;}
     .paper.nobg{background:#fff;}
     #sheet{position:relative;width:184mm;font-family:Arial,'Liberation Sans',Helvetica,sans-serif;font-size:12pt;line-height:1.25;color:#000;}
     #sheet *{font-family:inherit;}
