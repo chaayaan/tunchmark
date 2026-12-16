@@ -10,7 +10,7 @@ if (!function_exists('h')) { function h($v): string { return htmlspecialchars((s
 $noteQuestion = "If you have any question concerning this quotation, Please tell us. 01716469866";
 $noteDollar   = "Note: Depending on the Dollar rate, the quotation value will be increase or decrease.";
 
-function qt_money($v): string { return number_format((float)$v, 2); }
+function qt_money($v): string { return number_format((float)$v, 0); }
 
 // ---------- Load quotation ----------
 $id = (int)($_GET['id'] ?? 0);

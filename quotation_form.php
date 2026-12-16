@@ -88,7 +88,7 @@ foreach ($savedItems as $si) {
             if (preg_match('/^' . preg_quote($r['name'], '/') . ' \((.*)\)$/su', $si['item'], $m)) { $ri = $k; $kgText = $m[1]; break; }
         } elseif ($r['name'] === $si['item']) { $ri = $k; break; }
     }
-    $vals = ['on' => true, 'qty' => $si['quantity'] === null ? '' : (string)$si['quantity'], 'price' => $si['unit_price'] === null ? '' : (string)$si['unit_price']];
+    $vals = ['on' => true, 'qty' => $si['quantity'] === null ? '' : (string)$si['quantity'], 'price' => $si['unit_price'] === null ? '' : (string)(int)round((float)$si['unit_price'])];
     if ($ri === null) $state[$ci]['rows'][] = ['name' => $si['item'], 'custom' => true, 'kgrow' => false, 'kg' => ''] + $vals;     // item not in catalog -> custom row
     else              $state[$ci]['rows'][$ri] = array_merge($state[$ci]['rows'][$ri], $vals, ['kg' => $kgText]);
 }
@@ -97,10 +97,10 @@ foreach ($savedItems as $si) {
 $validDate = function (string $d): bool { $o = DateTime::createFromFormat('Y-m-d', $d); return $o && $o->format('Y-m-d') === $d; };
 $checkLen  = function (string $v, int $max, string $label) use (&$errors) { if (mb_strlen($v) > $max) $errors[] = "$label must be at most $max characters."; };
 $post      = function (string $k): string { $v = $_POST[$k] ?? ''; return is_string($v) ? trim($v) : ''; };
-$toCents   = function (string $v): ?int {                       // "1,500.50" -> 150050 ; null if invalid
+$toCents   = function (string $v): ?int {                       // whole taka only: "1,500" -> 150000 ; null if invalid / has decimals
     $v = str_replace(',', '', trim($v));
-    if (!preg_match('/^\d{1,10}(\.\d{1,2})?$/', $v)) return null;
-    return (int)round(((float)$v) * 100);
+    if (!preg_match('/^\d{1,10}$/', $v)) return null;
+    return ((int)$v) * 100;
 };
 $fmtC = fn(int $c): string => number_format($c / 100, 2, '.', '');
 
@@ -171,7 +171,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $pc = null;
             if ($price !== '') {
                 $pc = $toCents($price);
-                if ($pc === null) { $errors[] = "Item $lbl: price must be a valid amount (e.g. 1500 or 1500.50)."; continue; }
+                if ($pc === null) { $errors[] = "Item $lbl: price must be a whole number (e.g. 1500), no decimals."; continue; }
             }
             if ($qn === null) $qn = 1;                                 // selected item, quantity left blank -> 1
             $lc = $pc !== null ? $qn * $pc : null;
@@ -465,7 +465,7 @@ $pageTitle = $isEdit ? 'Edit Quotation ' . $quotationNo : 'New Quotation';
                     <?php endif; ?>
                   </div>
                   <div class="qi-q"><span class="qi-mlbl">Quantity</span><div class="qi-step"><button type="button" class="qs-btn qs-minus" aria-label="Decrease quantity">&minus;</button><input type="number" class="form-control qi-qty" name="<?= $nm ?>[qty]" min="1" step="1" inputmode="numeric" placeholder="1" value="<?= h($r['qty']) ?>"><button type="button" class="qs-btn qs-plus" aria-label="Increase quantity">+</button></div></div>
-                  <div class="qi-p"><span class="qi-mlbl">Price (Tk)</span><input type="number" class="form-control qi-price" name="<?= $nm ?>[price]" min="0" step="0.01" inputmode="decimal" value="<?= h($r['price']) ?>"></div>
+                  <div class="qi-p"><span class="qi-mlbl">Price (Tk)</span><input type="number" class="form-control qi-price" name="<?= $nm ?>[price]" min="0" step="1" inputmode="numeric" value="<?= h($r['price']) ?>"></div>
                   <div class="qi-amt">—</div>
                   <div class="qi-rm"><?php if ($r['custom']): ?><button type="button" class="btn-rm" title="Remove row"><i class="fas fa-trash-can"></i></button><?php endif; ?></div>
                 </div>
@@ -476,7 +476,7 @@ $pageTitle = $isEdit ? 'Edit Quotation ' . $quotationNo : 'New Quotation';
           </div>
 
           <div class="totals">
-            <div class="tot-row tot-grand"><span>Grand Total</span><span class="num" id="tGrand">0.00</span></div>
+            <div class="tot-row tot-grand"><span>Grand Total</span><span class="num" id="tGrand">0</span></div>
           </div>
         </div>
 
@@ -495,7 +495,7 @@ $pageTitle = $isEdit ? 'Edit Quotation ' . $quotationNo : 'New Quotation';
       </div>
       <!-- Mobile bottom bar (shown on phones only) -->
       <div class="mbar">
-        <div class="mb-tot"><small>Grand Total (Tk)</small><b id="tGrandM">0.00</b></div>
+        <div class="mb-tot"><small>Grand Total (Tk)</small><b id="tGrandM">0</b></div>
         <button type="submit" class="btn-submit <?= $isEdit ? 'edit' : '' ?>"><i class="fas fa-<?= $isEdit ? 'floppy-disk' : 'check' ?>"></i> <?= $isEdit ? 'Update' : 'Save' ?></button>
       </div>
     </form>
@@ -522,7 +522,7 @@ $pageTitle = $isEdit ? 'Edit Quotation ' . $quotationNo : 'New Quotation';
 (function () {
   var root = document.getElementById('items');
   function isMobile() { return window.matchMedia('(max-width: 767.98px)').matches; }
-  function fmt(c) { return (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function fmt(c) { return Math.round(c / 100).toLocaleString('en-US', { maximumFractionDigits: 0 }); }
 
   function calc() {
     var sub = 0, count = 0, lines = 0;
@@ -591,7 +591,7 @@ $pageTitle = $isEdit ? 'Edit Quotation ' . $quotationNo : 'New Quotation';
       '<div class="qi-chk"><input type="checkbox" class="form-check-input qi-on" name="' + nm + '[on]" value="1" checked></div>' +
       '<div class="qi-nm"><input type="hidden" name="' + nm + '[custom]" value="1"><input type="text" class="form-control qi-name" name="' + nm + '[name]" maxlength="255" placeholder="Custom item name"></div>' +
       '<div class="qi-q"><span class="qi-mlbl">Quantity</span><div class="qi-step"><button type="button" class="qs-btn qs-minus" aria-label="Decrease quantity">&minus;</button><input type="number" class="form-control qi-qty" name="' + nm + '[qty]" min="1" step="1" inputmode="numeric" placeholder="1" value="1"><button type="button" class="qs-btn qs-plus" aria-label="Increase quantity">+</button></div></div>' +
-      '<div class="qi-p"><span class="qi-mlbl">Price (Tk)</span><input type="number" class="form-control qi-price" name="' + nm + '[price]" min="0" step="0.01" inputmode="decimal"></div>' +
+      '<div class="qi-p"><span class="qi-mlbl">Price (Tk)</span><input type="number" class="form-control qi-price" name="' + nm + '[price]" min="0" step="1" inputmode="numeric"></div>' +
       '<div class="qi-amt">—</div>' +
       '<div class="qi-rm"><button type="button" class="btn-rm" title="Remove row"><i class="fas fa-trash-can"></i></button></div>';
     cat.querySelector('.cat-rows').appendChild(row);

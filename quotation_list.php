@@ -173,7 +173,7 @@ $hasFilter = ($q !== '' || $dateFrom !== '' || $dateTo !== '');
             <td data-label="Customer"><div class="fw-bold"><?= h($r['customer_name']) ?></div><?php if ($r['designation']): ?><div class="muted"><?= h($r['designation']) ?></div><?php endif; ?></td>
             <td data-label="Contact"><div><?= h($r['telephone'] ?: '—') ?></div><?php if ($r['email']): ?><div class="muted"><?= h($r['email']) ?></div><?php endif; ?></td>
             <td data-label="Items" class="amt"><?= (int)$r['item_count'] ?></td>
-            <td data-label="Grand Total" class="amt"><?= h(number_format((float)$r['grand_total'], 2)) ?></td>
+            <td data-label="Grand Total" class="amt"><?= h(number_format((float)$r['grand_total'], 0)) ?></td>
             <td class="td-act" style="text-align:right;white-space:nowrap;">
               <div class="d-flex gap-2 justify-content-end">
                 <a class="btn-act btn-edit" href="quotation_form.php?id=<?= (int)$r['id'] ?>"><i class="fas fa-pen"></i> Edit</a>
