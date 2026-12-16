@@ -386,7 +386,7 @@ $pageTitle = $isEdit ? 'Edit Quotation ' . $quotationNo : 'New Quotation';
 
       .totals{max-width:none;border-radius:12px;}
       .action-bar{display:none;}                          /* replaced by the bottom bar */
-      .mbar{display:flex;}
+      .mbar{display:flex;bottom:calc(60px + env(safe-area-inset-bottom));padding-bottom:10px;} /* sit above the navbar's bottom tab bar */
     }
   </style>
 </head>

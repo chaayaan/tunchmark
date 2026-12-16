@@ -111,15 +111,22 @@ if ($is_blocked) {
 </div>
 <?php endif; ?>
 
-<!-- ========== MOBILE TOPBAR ========== -->
+<?php
+// ========== MOBILE BOTTOM TAB BAR STATE ==========
+$nbCur = basename($_SERVER['PHP_SELF']);
+$nbTabs = [
+    'dashboard' => ['dashboard.php'],
+    'sales'     => ['reports.php'],
+    'custrep'   => ['view_customer_reports.php','create_tunch_report.php','create_hallmark_report.php',
+                    'view_tunch_report.php','edit_customer_report_form.php'],
+    'order'     => ['order.php'],
+];
+$nbInTab = false;
+foreach ($nbTabs as $nbT) { if (in_array($nbCur, $nbT)) { $nbInTab = true; break; } }
+?>
+
+<!-- ========== MOBILE TOP APP BAR ========== -->
 <div class="nb-mobile-bar" id="nbMobileBar">
-    <button class="nb-hamburger" id="nbToggle" aria-label="Open menu">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <line x1="3" y1="6"  x2="21" y2="6"/>
-            <line x1="3" y1="12" x2="21" y2="12"/>
-            <line x1="3" y1="18" x2="21" y2="18"/>
-        </svg>
-    </button>
     <a href="dashboard.php" class="nb-logo-link">
         <img src="rajaiswari-wotbg.png" alt="Rajaiswari" class="nb-logo">
     </a>
@@ -129,11 +136,39 @@ if ($is_blocked) {
     </div>
 </div>
 
+<!-- ========== MOBILE BOTTOM TAB BAR ========== -->
+<nav class="nb-tabbar" id="nbTabbar" aria-label="Main navigation">
+    <a href="dashboard.php" class="nb-tab <?= in_array($nbCur, $nbTabs['dashboard']) ? 'nb-tab-active' : '' ?>">
+        <i class="fas fa-gauge-high"></i><span>Dashboard</span>
+    </a>
+    <a href="reports.php" class="nb-tab <?= in_array($nbCur, $nbTabs['sales']) ? 'nb-tab-active' : '' ?>">
+        <i class="fas fa-chart-bar"></i><span>Sales</span>
+    </a>
+    <a href="view_customer_reports.php" class="nb-tab <?= in_array($nbCur, $nbTabs['custrep']) ? 'nb-tab-active' : '' ?>">
+        <i class="fas fa-file-lines"></i><span>Cust. Reports</span>
+    </a>
+    <a href="order.php" class="nb-tab <?= in_array($nbCur, $nbTabs['order']) ? 'nb-tab-active' : '' ?>">
+        <i class="fas fa-plus-circle"></i><span>Order</span>
+    </a>
+    <button type="button" class="nb-tab <?= !$nbInTab ? 'nb-tab-active' : '' ?>" id="nbToggle" aria-label="Open menu">
+        <i class="fas fa-bars"></i><span>Menu</span>
+    </button>
+</nav>
+
 <!-- ========== SIDEBAR OVERLAY ========== -->
 <div class="nb-overlay" id="nbOverlay"></div>
 
-<!-- ========== SIDEBAR ========== -->
+<!-- ========== SIDEBAR (desktop) / BOTTOM SHEET (mobile) ========== -->
 <aside class="nb-sidebar" id="nbSidebar">
+
+    <!-- Bottom-sheet header (mobile only) -->
+    <div class="nb-sheet-head">
+        <div class="nb-sheet-handle" id="nbSheetHandle"></div>
+        <div class="nb-sheet-title-row">
+            <span class="nb-sheet-title">Menu</span>
+            <button type="button" class="nb-sheet-close" id="nbSheetClose" aria-label="Close menu">&times;</button>
+        </div>
+    </div>
 
     <!-- Logo -->
     <div class="nb-sidebar-head">
@@ -145,12 +180,12 @@ if ($is_blocked) {
     <!-- Nav -->
     <nav class="nb-nav">
 
-        <a class="nb-link <?= basename($_SERVER['PHP_SELF']) == 'dashboard.php' ? 'nb-active' : '' ?>"
+        <a class="nb-link nb-desk-only <?= basename($_SERVER['PHP_SELF']) == 'dashboard.php' ? 'nb-active' : '' ?>"
            href="dashboard.php">
             <i class="fas fa-gauge-high"></i><span>Dashboard</span>
         </a>
 
-        <a class="nb-link <?= basename($_SERVER['PHP_SELF']) == 'order.php' ? 'nb-active' : '' ?>"
+        <a class="nb-link nb-desk-only <?= basename($_SERVER['PHP_SELF']) == 'order.php' ? 'nb-active' : '' ?>"
            href="order.php">
             <i class="fas fa-plus-circle"></i><span>Order</span>
         </a>
@@ -229,7 +264,7 @@ if ($is_blocked) {
             <i class="fas fa-wallet"></i><span>Expenses</span>
         </a>
 
-        <a class="nb-link <?= basename($_SERVER['PHP_SELF']) == 'reports.php' ? 'nb-active' : '' ?>"
+        <a class="nb-link nb-desk-only <?= basename($_SERVER['PHP_SELF']) == 'reports.php' ? 'nb-active' : '' ?>"
            href="reports.php">
             <i class="fas fa-chart-bar"></i><span>Sales Reports</span>
         </a>
@@ -489,6 +524,7 @@ if ($is_blocked) {
 <!-- ========== NAVBAR SCOPED CSS ========== -->
 <style>
 /* All navbar styles are prefixed nb- to prevent bleeding into page CSS */
+.nb-sidebar, .nb-sidebar *, .nb-mobile-bar, .nb-mobile-bar *, .nb-tabbar, .nb-tabbar * { box-sizing: border-box; }
 
 /* ── Sidebar shell ───────────────────────────────────────── */
 .nb-sidebar {
@@ -759,19 +795,69 @@ if ($is_blocked) {
     gap: .75rem;
 }
 
-.nb-hamburger {
-    background: none;
-    border: 1px solid rgba(108,117,125,.22);
-    border-radius: 6px;
-    padding: .28rem .45rem;
-    cursor: pointer;
-    display: flex; align-items: center; justify-content: center;
-    color: #495057;
-    transition: background .2s;
+/* ── Mobile bottom tab bar ───────────────────────────────── */
+.nb-tabbar {
+    display: none;
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 1050;
+    height: calc(60px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: rgba(255,255,255,.97);
+    -webkit-backdrop-filter: saturate(180%) blur(12px);
+    backdrop-filter: saturate(180%) blur(12px);
+    border-top: 1px solid rgba(0,0,0,.08);
+    box-shadow: 0 -2px 12px rgba(0,0,0,.06);
 }
 
-.nb-hamburger:hover { background: rgba(108,117,125,.1); }
-.nb-hamburger svg   { width: 17px; height: 17px; }
+.nb-tab {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    background: none;
+    border: none;
+    padding: 6px 2px 4px;
+    margin: 0;
+    color: #6c757d;
+    font: inherit;
+    font-size: .66rem;
+    font-weight: 600;
+    line-height: 1.1;
+    text-decoration: none;
+    cursor: pointer;
+    position: relative;
+    -webkit-tap-highlight-color: transparent;
+    transition: color .15s;
+}
+
+.nb-tab span {
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nb-tab i {
+    font-size: 1.15rem;
+    width: 52px;
+    height: 28px;
+    display: flex; align-items: center; justify-content: center;
+    border-radius: 14px;
+    transition: background .2s, transform .15s;
+}
+
+.nb-tab:hover, .nb-tab:focus { color: #0aa2c0; text-decoration: none; outline: none; }
+.nb-tab:active i { transform: scale(.9); }
+
+.nb-tab.nb-tab-active, .nb-tab.nb-tab-open { color: #0aa2c0; }
+.nb-tab.nb-tab-active i, .nb-tab.nb-tab-open i { background: rgba(13,202,240,.16); }
+
+/* ── Bottom sheet header (mobile only) ───────────────────── */
+.nb-sheet-head { display: none; }
 
 .nb-mini-badge {
     margin-left: auto;
@@ -989,18 +1075,102 @@ if ($is_blocked) {
 
 /* ── Responsive ──────────────────────────────────────────── */
 @media (max-width: 991.98px) {
+    /* leave room for the fixed bottom tab bar on every page */
+    html body { padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px)); }
+
+    .nb-mobile-bar { display: flex; justify-content: space-between; }
+    .nb-tabbar     { display: flex; }
+
+    /* sidebar becomes a bottom sheet that slides up above the tab bar */
     .nb-sidebar {
-        transform: translateX(-100%);
-        width: 230px; min-width: 230px;
+        top: auto;
+        left: 0; right: 0;
+        bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+        width: 100%; min-width: 0;
+        height: auto;
+        max-height: calc(100vh - 60px - 52px - env(safe-area-inset-bottom, 0px));
+        max-height: calc(100dvh - 60px - 52px - env(safe-area-inset-bottom, 0px));
+        background: #fff;
+        border-right: none;
+        border-radius: 20px 20px 0 0;
+        box-shadow: 0 -8px 30px rgba(0,0,0,.18);
+        transform: translateY(110%);
+        transition: transform .3s cubic-bezier(.2,.8,.2,1);
         z-index: 1041;
+        overflow: hidden;
     }
-    .nb-sidebar.nb-open { transform: translateX(0); }
-    .nb-mobile-bar { display: flex; }
+    .nb-sidebar.nb-open { transform: translateY(0); }
+    .nb-sidebar.nb-dragging { transition: none; }
+
+    .nb-sidebar-head, .nb-desk-only { display: none !important; }
+
+    .nb-sheet-head {
+        display: block;
+        flex-shrink: 0;
+        padding: 8px 16px 6px;
+        border-bottom: 1px solid #f1f3f5;
+        touch-action: none;
+    }
+    .nb-sheet-handle {
+        width: 40px; height: 5px;
+        border-radius: 3px;
+        background: #ced4da;
+        margin: 0 auto 8px;
+    }
+    .nb-sheet-title-row { display: flex; align-items: center; justify-content: space-between; }
+    .nb-sheet-title { font-size: 1.05rem; font-weight: 700; color: #212529; }
+    .nb-sheet-close {
+        width: 32px; height: 32px;
+        border-radius: 50%;
+        border: none;
+        background: #f1f3f5;
+        color: #495057;
+        font-size: 1.3rem; line-height: 1;
+        display: flex; align-items: center; justify-content: center;
+        cursor: pointer;
+    }
+
+    .nb-nav {
+        padding: 6px 8px;
+        -webkit-overflow-scrolling: touch;
+        overscroll-behavior: contain;
+    }
+
+    /* bigger, native-feeling touch targets */
+    .nb-link, .nb-group-toggle {
+        min-height: 48px;
+        padding: .7rem .9rem;
+        font-size: .95rem;
+        border-radius: 12px;
+        gap: .85rem;
+    }
+    .nb-link i, .nb-gi { width: 20px; font-size: 1rem; }
+    .nb-link.nb-active::before { display: none; }
+    .nb-submenu { margin: 2px 0 6px 1.4rem; border-radius: 0 10px 10px 0; }
+    .nb-submenu .nb-link { min-height: 44px; font-size: .9rem; padding: .6rem .8rem; }
+
+    .nb-footer {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: .5rem;
+        padding: .75rem 1rem;
+        background: #f8f9fa;
+    }
+    .nb-footer .nb-lic-badge { grid-column: 1 / -1; margin-bottom: 0; }
+    .nb-footer .nb-user-card { margin-bottom: 0; }
+    .nb-footer .nb-logout    { width: auto; padding: .5rem 1rem; }
+
+    .nb-overlay { z-index: 1040; }
 }
 
 @media (min-width: 992px) {
-    .nb-mobile-bar { display: none !important; }
+    .nb-mobile-bar, .nb-tabbar { display: none !important; }
     .nb-sidebar { transform: none !important; }
+}
+
+@media print {
+    .nb-mobile-bar, .nb-tabbar, .nb-sidebar, .nb-overlay { display: none !important; }
+    html body { padding-bottom: 0 !important; }
 }
 </style>
 
@@ -1012,11 +1182,52 @@ if ($is_blocked) {
     var overlay  = document.getElementById('nbOverlay');
     var toggle   = document.getElementById('nbToggle');
 
-    function openSidebar()  { sidebar.classList.add('nb-open');  overlay.classList.add('nb-show');  document.body.style.overflow = 'hidden'; }
-    function closeSidebar() { sidebar.classList.remove('nb-open'); overlay.classList.remove('nb-show'); document.body.style.overflow = ''; }
+    var sheetX   = document.getElementById('nbSheetClose');
+    var sheetHd  = sidebar ? sidebar.querySelector('.nb-sheet-head') : null;
+
+    function openSidebar()  {
+        sidebar.style.transform = '';
+        sidebar.classList.add('nb-open');  overlay.classList.add('nb-show');
+        if (toggle) toggle.classList.add('nb-tab-open');
+        document.body.style.overflow = 'hidden';
+    }
+    function closeSidebar() {
+        sidebar.style.transform = '';
+        sidebar.classList.remove('nb-open'); overlay.classList.remove('nb-show');
+        if (toggle) toggle.classList.remove('nb-tab-open');
+        document.body.style.overflow = '';
+    }
 
     if (toggle)  toggle.addEventListener('click', function () { sidebar.classList.contains('nb-open') ? closeSidebar() : openSidebar(); });
     if (overlay) overlay.addEventListener('click', closeSidebar);
+    if (sheetX)  sheetX.addEventListener('click', closeSidebar);
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && sidebar.classList.contains('nb-open')) closeSidebar();
+    });
+
+    // swipe the sheet header down to dismiss (mobile)
+    if (sheetHd) {
+        var startY = null, dy = 0;
+        sheetHd.addEventListener('touchstart', function (e) {
+            startY = e.touches[0].clientY; dy = 0;
+            sidebar.classList.add('nb-dragging');
+        }, { passive: true });
+        sheetHd.addEventListener('touchmove', function (e) {
+            if (startY === null) return;
+            dy = Math.max(0, e.touches[0].clientY - startY);
+            sidebar.style.transform = 'translateY(' + dy + 'px)';
+        }, { passive: true });
+        sheetHd.addEventListener('touchend', function () {
+            sidebar.classList.remove('nb-dragging');
+            if (dy > 80) closeSidebar(); else sidebar.style.transform = '';
+            startY = null; dy = 0;
+        });
+    }
+
+    // close the sheet if the screen grows to desktop size
+    window.addEventListener('resize', function () {
+        if (window.innerWidth >= 992 && sidebar.classList.contains('nb-open')) closeSidebar();
+    });
 
     // ── Collapsible submenus ──────────────────────────────
     document.querySelectorAll('.nb-group-toggle').forEach(function (t) {
