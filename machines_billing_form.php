@@ -38,15 +38,22 @@ $f = $bill ?: [
     'telephone' => '', 'email' => '', 'discount' => '', 'payment_status' => 'unpaid', 'engineer_sign_text' => '',
 ];
 if ($isEdit && (float)$f['discount'] == 0) $f['discount'] = '';
+// amounts are whole taka only: show stored values (DECIMAL) without the ".00"
+$toInt = fn($v) => ($v === '' || $v === null) ? '' : (string)(int)round((float)$v);
+if ($isEdit) {
+    $f['discount'] = $toInt($f['discount']);
+    foreach ($itemRows as &$ir) { $ir['unit_charge'] = $toInt($ir['unit_charge']); $ir['total_amount'] = $toInt($ir['total_amount']); }
+    unset($ir);
+}
 
 // ---------- Helpers ----------
 $validDate = function (string $d): bool { $o = DateTime::createFromFormat('Y-m-d', $d); return $o && $o->format('Y-m-d') === $d; };
 $checkLen  = function (string $v, int $max, string $label) use (&$errors) { if (mb_strlen($v) > $max) $errors[] = "$label must be at most $max characters."; };
 $post      = function (string $k): string { $v = $_POST[$k] ?? ''; return is_string($v) ? trim($v) : ''; };
-$toCents   = function (string $v): ?int {                       // "1,500.50" -> 150050 ; null if invalid
+$toCents   = function (string $v): ?int {                       // whole taka only: "1,500" -> 150000 ; null if invalid / has decimals
     $v = str_replace(',', '', trim($v));
-    if (!preg_match('/^\d{1,8}(\.\d{1,2})?$/', $v)) return null;
-    return (int)round(((float)$v) * 100);
+    if (!preg_match('/^\d{1,9}$/', $v)) return null;
+    return ((int)$v) * 100;
 };
 $fmtC = fn(int $c): string => number_format($c / 100, 2, '.', '');
 const AMB_MAX_CENTS = 999999999999;   // DECIMAL(12,2)
@@ -96,7 +103,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $c = $row['unit_charge'] === '' ? null : $toCents($row['unit_charge']);
         $t = $row['total_amount'] === '' ? null : $toCents($row['total_amount']);
         if (($row['unit_charge'] !== '' && $c === null) || ($row['total_amount'] !== '' && $t === null)) {
-            $errors[] = "Service row $ln: amounts must be valid numbers (e.g. 1500 or 1500.50)."; continue;
+            $errors[] = "Service row $ln: amounts must be whole numbers (e.g. 1500), no decimals."; continue;
         }
         if ($c === null) $c = $t;            // only one amount typed -> use it for both
         if ($t === null) $t = $c;            // total left blank -> same as unit charge
@@ -110,7 +117,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $discC = 0;
     if ($f['discount'] !== '') {
         $discC = $toCents($f['discount']);
-        if ($discC === null) { $errors[] = "Discount must be a valid amount."; $discC = 0; }
+        if ($discC === null) { $errors[] = "Discount must be a whole number, no decimals."; $discC = 0; }
     }
     if (!$errors && $discC > $subC) $errors[] = "Discount cannot be more than the total.";
     $grandC = $subC - $discC;
@@ -176,7 +183,7 @@ foreach ($conn->query("SELECT id, customer_name, address, contact_person, design
 $goldJson = json_encode(['labs' => $goldLabs],
     JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_INVALID_UTF8_SUBSTITUTE);
 
-$pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_PAD_LEFT) : 'New Annual Maintenance Bill';
+$pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_PAD_LEFT) : 'New Maintenance Bill';
 ?>
 <!doctype html>
 <html lang="en">
@@ -266,7 +273,7 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
 <div class="page-shell">
   <header class="top-bar">
     <div class="tb-ico"><i class="fas fa-<?= $isEdit ? 'pen-to-square' : 'file-invoice-dollar' ?>"></i></div>
-    <div><div class="tb-title"><?= h($pageTitle) ?></div><div class="tb-sub">Annual maintenance billing</div></div>
+    <div><div class="tb-title"><?= h($pageTitle) ?></div><div class="tb-sub">Maintenance bill</div></div>
     <div class="tb-right">
       <?php if ($isEdit): ?><a href="machines_billing_pdf.php?id=<?= $billId ?>" class="btn-soft"><i class="fas fa-file-pdf"></i><span class="d-none d-sm-inline"> PDF</span></a><?php endif; ?>
       <a href="machines_billing_list.php" class="btn-soft"><i class="fas fa-arrow-left"></i> Back</a>
@@ -308,9 +315,9 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
         </div></div>
       </div>
 
-      <!-- 2. Maintenance schedule -->
+      <!-- 2. Maintenance bill -->
       <div class="sec">
-        <div class="sec-head"><div class="sec-ico i-amber"><i class="fas fa-screwdriver-wrench"></i></div><div class="sec-title">Maintenance Schedule</div><div class="sec-meta">Max <?= AMB_MAX_ITEMS ?> rows</div></div>
+        <div class="sec-head"><div class="sec-ico i-amber"><i class="fas fa-screwdriver-wrench"></i></div><div class="sec-title">Maintenance Bill</div><div class="sec-meta">Max <?= AMB_MAX_ITEMS ?> rows</div></div>
         <div class="sec-body">
           <div class="bi-row bi-head bi-head-row"><div class="text-center">SI</div><div>Maintenance Service</div><div>Unit Charge</div><div>Total Amount</div><div></div></div>
           <div id="biBody">
@@ -318,8 +325,8 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
             <div class="bi-row">
               <div class="bi-no">1</div>
               <div class="bi-c"><span class="bi-mlbl">Maintenance Service</span><input type="text" class="form-control" name="bi_service[]" maxlength="255" placeholder="Type the service" value="<?= h($r['service']) ?>"></div>
-              <div class="bi-c"><span class="bi-mlbl">Unit Charge</span><input type="number" class="form-control bi-charge" name="bi_charge[]" min="0" step="0.01" inputmode="decimal" value="<?= h($r['unit_charge']) ?>"></div>
-              <div class="bi-c"><span class="bi-mlbl">Total Amount</span><input type="number" class="form-control bi-total" name="bi_total[]" min="0" step="0.01" inputmode="decimal" value="<?= h($r['total_amount']) ?>" data-manual="<?= ($r['total_amount'] !== '' && $r['unit_charge'] !== '' && (float)$r['total_amount'] != (float)$r['unit_charge']) ? '1' : '0' ?>"></div>
+              <div class="bi-c"><span class="bi-mlbl">Unit Charge</span><input type="number" class="form-control bi-charge" name="bi_charge[]" min="0" step="1" inputmode="numeric" value="<?= h($r['unit_charge']) ?>"></div>
+              <div class="bi-c"><span class="bi-mlbl">Total Amount</span><input type="number" class="form-control bi-total" name="bi_total[]" min="0" step="1" inputmode="numeric" value="<?= h($r['total_amount']) ?>" data-manual="<?= ($r['total_amount'] !== '' && $r['unit_charge'] !== '' && (float)$r['total_amount'] != (float)$r['unit_charge']) ? '1' : '0' ?>"></div>
               <div class="bi-rm"><button type="button" class="btn-rm" title="Remove row"><i class="fas fa-trash-can"></i></button></div>
             </div>
             <?php endforeach; ?>
@@ -327,10 +334,10 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
           <button type="button" class="btn btn-outline-primary btn-sm fw-bold mt-1" id="addRow"><i class="fas fa-plus"></i> Add Row</button>
 
           <div class="totals">
-            <div class="tot-row"><span>Total</span><span class="num" id="tSub">0.00</span></div>
+            <div class="tot-row"><span>Total</span><span class="num" id="tSub">0</span></div>
             <div class="tot-row"><label for="discount" class="m-0">Discount</label>
-              <input type="number" class="form-control text-end" style="max-width:150px" id="discount" name="discount" min="0" step="0.01" inputmode="decimal" placeholder="0.00" value="<?= h($f['discount']) ?>"></div>
-            <div class="tot-row tot-grand"><span>Grand Total</span><span class="num" id="tGrand">0.00</span></div>
+              <input type="number" class="form-control text-end" style="max-width:150px" id="discount" name="discount" min="0" step="1" inputmode="numeric" placeholder="0" value="<?= h($f['discount']) ?>"></div>
+            <div class="tot-row tot-grand"><span>Grand Total</span><span class="num" id="tGrand">0</span></div>
             <div class="tot-row mt-1"><label for="payment_status" class="m-0">Payment status</label>
               <select class="form-select" style="max-width:150px" id="payment_status" name="payment_status">
                 <option value="unpaid" <?= $f['payment_status'] === 'unpaid' ? 'selected' : '' ?>>Unpaid</option>
@@ -377,7 +384,7 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
 (function () {
   var MAX = <?= AMB_MAX_ITEMS ?>;
   var body = document.getElementById('biBody'), addBtn = document.getElementById('addRow'), disc = document.getElementById('discount');
-  function fmt(c) { return (c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function fmt(c) { return Math.round(c / 100).toLocaleString('en-US', { maximumFractionDigits: 0 }); }
 
   function calc() {
     var sub = 0;

@@ -68,7 +68,7 @@ $hasFilter = ($q !== '' || $status !== '' || $dateFrom !== '' || $dateTo !== '')
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Annual Maintenance Bills — Rajaiswari</title>
+  <title>Maintenance Bills — Rajaiswari</title>
   <link rel="icon" type="image/png" href="favicon.png">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.2/css/bootstrap.min.css" rel="stylesheet">
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
@@ -142,7 +142,7 @@ $hasFilter = ($q !== '' || $status !== '' || $dateFrom !== '' || $dateTo !== '')
 <div class="page-shell">
   <header class="top-bar">
     <div class="tb-ico"><i class="fas fa-file-invoice-dollar"></i></div>
-    <div><div class="tb-title">Annual Maintenance Billing</div><div class="tb-sub"><?= number_format($total) ?> bill<?= $total === 1 ? '' : 's' ?></div></div>
+    <div><div class="tb-title">Maintenance Bills</div><div class="tb-sub"><?= number_format($total) ?> bill<?= $total === 1 ? '' : 's' ?></div></div>
     <div class="tb-right">
       <a href="machines_billing_form.php" class="btn-add"><i class="fas fa-plus"></i> Add New Bill</a>
     </div>
@@ -190,7 +190,7 @@ $hasFilter = ($q !== '' || $status !== '' || $dateFrom !== '' || $dateTo !== '')
             <td data-label="Date"><?= h(date('d M Y', strtotime($r['billing_date']))) ?></td>
             <td data-label="Customer"><div class="fw-bold"><?= h($r['customer_name']) ?></div></td>
             <td data-label="Contact"><div><?= h($r['contact_person'] ?: '—') ?></div><?php if ($r['telephone']): ?><div class="muted"><?= h($r['telephone']) ?></div><?php endif; ?></td>
-            <td data-label="Grand Total" class="amt"><?= h(number_format((float)$r['grand_total'], 2)) ?></td>
+            <td data-label="Grand Total" class="amt"><?= h(number_format((float)$r['grand_total'], 0)) ?></td>
             <td data-label="Payment"><span class="pill <?= $paid ? 'pill-paid' : 'pill-unpaid' ?>"><i class="fas fa-<?= $paid ? 'circle-check' : 'clock' ?>"></i><?= $paid ? 'Paid' : 'Unpaid' ?></span></td>
             <td class="td-act" style="text-align:right;white-space:nowrap;">
               <div class="d-flex gap-2 justify-content-end">

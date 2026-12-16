@@ -35,15 +35,12 @@ if (!function_exists('amb_words')) {
     }
 }
 if (!function_exists('amb_in_words')) {
-    function amb_in_words($amount): string {
-        $parts = explode('.', number_format((float)$amount, 2, '.', ''));
-        $taka  = (int)$parts[0]; $paisa = (int)$parts[1];
-        $w = ($taka > 0 ? amb_words($taka) : 'zero') . ' taka';
-        if ($paisa > 0) $w .= ' and ' . amb_words($paisa) . ' paisa';
-        return ucfirst($w) . ' only.';
+    function amb_in_words($amount): string {            // whole taka only (no paisa)
+        $taka = (int)round((float)$amount);
+        return ucfirst(($taka > 0 ? amb_words($taka) : 'zero') . ' taka') . ' only.';
     }
 }
-if (!function_exists('amb_money')) { function amb_money($v): string { return number_format((float)$v, 2); } }
+if (!function_exists('amb_money')) { function amb_money($v): string { return number_format((float)$v, 0); } }
 
 // ---------- Lab (or ALL labs when no lab is chosen) ----------
 $labId = (int)($_GET['id'] ?? 0);
@@ -159,7 +156,7 @@ $qs = function (array $o = []) use ($filters) {
 $hasFilter = ($type !== '' || $dateFrom !== '' || $dateTo !== '' || $machine > 0 || $ref !== '' || $fLab !== '');
 $selMachine = null; foreach ($machOpts as $m) if ((int)$m['id'] === $machine) $selMachine = $m;
 
-$typeLabel = ['installation' => ['Installation', 'screwdriver-wrench'], 'service' => ['Service', 'gears'], 'billing' => ['Annual Billing', 'file-invoice-dollar']];
+$typeLabel = ['installation' => ['Installation', 'screwdriver-wrench'], 'service' => ['Service', 'gears'], 'billing' => ['Maintenance Bill', 'file-invoice-dollar']];
 $dd = fn($v) => $v ? date('d.m.Y', strtotime($v)) : '';
 
 // ---------- A4 page: installation / service report (same layout as machines_report_pdf.php) ----------
@@ -212,7 +209,7 @@ $renderReport = function (array $report, array $actions, array $parts) use ($dd)
 </div>
 <?php };
 
-// ---------- A4 page: annual maintenance bill (same layout as machines_billing_pdf.php) ----------
+// ---------- A4 page: maintenance bill (same layout as machines_billing_pdf.php) ----------
 $renderBill = function (array $report, array $items) use ($bank, $fixedNote, $fixedServices) {
     $minRows = 2; ?>
 <div class="sheet bil">
@@ -228,7 +225,7 @@ $renderBill = function (array $report, array $items) use ($bank, $fixedNote, $fi
 
   <div class="frame g">
     <table class="t bill"><colgroup><col style="width:12%"><col style="width:50%"><col style="width:19%"><col style="width:19%"></colgroup>
-      <tr><th colspan="4" class="ttl">ANNUAL MAINTENANCE SCHEDULE</th></tr>
+      <tr><th colspan="4" class="ttl">MAINTENANCE BILL</th></tr>
       <tr class="hd"><th class="ctr">SI</th><th class="ctr">MAINTENANCE SERVICE</th><th class="ctr">Unit Charge</th><th class="ctr">Total Amount</th></tr>
       <?php for ($i = 0, $n = max($minRows, count($items)); $i < $n; $i++): $it = $items[$i] ?? null; ?>
       <tr class="it"><td class="ctr"><?= $it ? $i + 1 : '&nbsp;' ?></td>
@@ -399,7 +396,7 @@ $renderBill = function (array $report, array $items) use ($bank, $fixedNote, $fi
     .rep table.sp th{height:3em;}
     .rep .sig{display:flex;flex-direction:column;justify-content:space-between;min-height:11em;padding-bottom:1.6em;}
     .rep .signame{margin-top:.3em;font-size:1.05em;min-height:1.2em;}
-    /* annual maintenance bill (light-grey thin grid) */
+    /* maintenance bill (light-grey thin grid) */
     .bil .v{font-size:1em;white-space:pre-wrap;}
     .bil .v{text-shadow:.006em 0 0 currentColor,-.006em 0 0 currentColor;}
     .bil .rc>td{height:1.5em;vertical-align:middle!important;}
@@ -502,7 +499,7 @@ $renderBill = function (array $report, array $items) use ($bank, $fixedNote, $fi
             <label class="lbl" for="type">Record type</label>
             <select id="type" name="type" class="form-select">
               <option value="">All</option>
-              <?php foreach (['installation' => 'Installation', 'service' => 'Service', 'other' => 'Other', 'billing' => 'Annual Billing'] as $k => $lbl): ?>
+              <?php foreach (['installation' => 'Installation', 'service' => 'Service', 'other' => 'Other', 'billing' => 'Maintenance Bill'] as $k => $lbl): ?>
                 <option value="<?= $k ?>" <?= $type === $k ? 'selected' : '' ?>><?= $lbl ?></option>
               <?php endforeach; ?>
             </select>
@@ -532,7 +529,7 @@ $renderBill = function (array $report, array $items) use ($bank, $fixedNote, $fi
             <button class="btn btn-primary fw-bold" style="min-height:38px;"><i class="fas fa-filter"></i> Apply</button>
           </div>
         </div>
-        <?php if ($selMachine): ?><div class="muted mt-2">Showing reports of <strong><?= h($selMachine['machine_no']) ?></strong><?= $selMachine['serial_no'] ? ' · ' . h($selMachine['serial_no']) : '' ?> only. Annual bills are not tied to a machine, so they are hidden.</div><?php endif; ?>
+        <?php if ($selMachine): ?><div class="muted mt-2">Showing reports of <strong><?= h($selMachine['machine_no']) ?></strong><?= $selMachine['serial_no'] ? ' · ' . h($selMachine['serial_no']) : '' ?> only. Maintenance bills are not tied to a machine, so they are hidden.</div><?php endif; ?>
       </div>
     </form>
 

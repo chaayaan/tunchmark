@@ -39,15 +39,11 @@ function amb_words(int $n): string {
     }
     return '';
 }
-function amb_in_words($amount): string {
-    $parts = explode('.', number_format((float)$amount, 2, '.', ''));
-    $taka  = (int)$parts[0];
-    $paisa = (int)$parts[1];
-    $w = ($taka > 0 ? amb_words($taka) : 'zero') . ' taka';
-    if ($paisa > 0) $w .= ' and ' . amb_words($paisa) . ' paisa';
-    return ucfirst($w) . ' only.';
+function amb_in_words($amount): string {                // whole taka only (no paisa)
+    $taka = (int)round((float)$amount);
+    return ucfirst(($taka > 0 ? amb_words($taka) : 'zero') . ' taka') . ' only.';
 }
-function amb_money($v): string { return number_format((float)$v, 2); }
+function amb_money($v): string { return number_format((float)$v, 0); }
 
 // ---------- Load bill ----------
 $id = (int)($_GET['id'] ?? 0);
@@ -73,10 +69,10 @@ $items = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 $stmt->close();
 $minRows = 2;                                   // keep the schedule table looking like the form even when short
 
-$title    = 'ANNUAL MAINTENANCE BILL';
+$title    = 'MAINTENANCE BILL';
 $reportNo = 'AMB-' . str_pad((string)$id, 5, '0', STR_PAD_LEFT);
 $d        = fn($v) => $v ? date('d.m.Y', strtotime($v)) : '';
-$fileName = 'Annual-Maintenance-Bill-' . $reportNo . '-' . preg_replace('/[^A-Za-z0-9]+/', '-', trim($report['customer_name'], ' -')) . '.pdf';
+$fileName = 'Maintenance-Bill-' . $reportNo . '-' . preg_replace('/[^A-Za-z0-9]+/', '-', trim($report['customer_name'], ' -')) . '.pdf';
 $flash = ($_GET['saved'] ?? '') === 'created' ? 'Bill created successfully.' : (($_GET['saved'] ?? '') === 'updated' ? 'Bill updated successfully.' : '');
 ?>
 <!doctype html>
@@ -141,7 +137,7 @@ $flash = ($_GET['saved'] ?? '') === 'created' ? 'Bill created successfully.' : (
       *{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
     }
 
-    /* ---- Annual maintenance billing (light-grey thin grid) ---- */
+    /* ---- Maintenance bill (light-grey thin grid) ---- */
     .frame+.frame{margin-top:1.1em;}
     .frame.g{border:.06em solid #8c8c8c;}
     .frame.g table.t td,.frame.g table.t th{border:.06em solid #8c8c8c;}
@@ -201,7 +197,7 @@ $flash = ($_GET['saved'] ?? '') === 'created' ? 'Bill created successfully.' : (
 
           <div class="frame g">
             <table class="t bill"><colgroup><col style="width:12%"><col style="width:50%"><col style="width:19%"><col style="width:19%"></colgroup>
-              <tr><th colspan="4" class="ttl">ANNUAL MAINTENANCE SCHEDULE</th></tr>
+              <tr><th colspan="4" class="ttl">MAINTENANCE BILL</th></tr>
               <tr class="hd"><th class="ctr">SI</th><th class="ctr">MAINTENANCE SERVICE</th><th class="ctr">Unit Charge</th><th class="ctr">Total Amount</th></tr>
               <?php for ($i = 0, $n = max($minRows, count($items)); $i < $n; $i++): $it = $items[$i] ?? null; ?>
               <tr class="it"><td class="ctr"><?= $it ? $i + 1 : '&nbsp;' ?></td>

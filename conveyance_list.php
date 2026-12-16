@@ -13,13 +13,19 @@ $scopeAll = is_admin() || !CV_OWN_ONLY;
 if (empty($_SESSION['csrf_cv'])) $_SESSION['csrf_cv'] = bin2hex(random_bytes(32));
 $csrf = $_SESSION['csrf_cv'];
 
-// ---------- Admin: reopen a finalized bill ----------
+// ---------- Reopen a finalized bill (admin: any bill; engineer: bills in their own scope) ----------
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!hash_equals($csrf, (string)($_POST['csrf'] ?? ''))) { http_response_code(403); exit('Invalid or expired form token. Please go back, refresh the page and try again.'); }
-    if (($_POST['op'] ?? '') === 'reopen' && is_admin()) {
+    if (($_POST['op'] ?? '') === 'reopen') {
         $rid = (int)($_POST['id'] ?? 0);
-        $stmt = $conn->prepare("UPDATE conveyance SET status = 'draft', finalized_at = NULL WHERE id = ? AND status = 'final'");
-        $stmt->bind_param("i", $rid); $stmt->execute(); $stmt->close();
+        if ($scopeAll) {
+            $stmt = $conn->prepare("UPDATE conveyance SET status = 'draft', finalized_at = NULL WHERE id = ? AND status = 'final'");
+            $stmt->bind_param("i", $rid);
+        } else {
+            $stmt = $conn->prepare("UPDATE conveyance SET status = 'draft', finalized_at = NULL WHERE id = ? AND status = 'final' AND created_by = ?");
+            $stmt->bind_param("ii", $rid, $uid);
+        }
+        $stmt->execute(); $stmt->close();
         header("Location: conveyance_list.php?msg=reopened"); exit;
     }
     http_response_code(403); exit('Not allowed.');
@@ -210,7 +216,7 @@ $fd = fn($d) => $d ? date('d M Y', strtotime($d)) : '';
               <div class="d-flex gap-2 justify-content-end">
                 <?php if (!$final): ?><a class="btn-act btn-edit" href="conveyance_form.php?id=<?= (int)$r['id'] ?>"><i class="fas fa-pen"></i> Edit</a><?php endif; ?>
                 <a class="btn-act btn-pdf" href="conveyance_print.php?id=<?= (int)$r['id'] ?>"><i class="fas fa-print"></i> <?= $final ? 'View / Print' : 'Print' ?></a>
-                <?php if ($final && is_admin()): ?>
+                <?php if ($final): ?>
                 <form method="post" class="m-0" onsubmit="return confirm('Reopen this bill as a draft?');">
                   <input type="hidden" name="csrf" value="<?= h($csrf) ?>"><input type="hidden" name="op" value="reopen"><input type="hidden" name="id" value="<?= (int)$r['id'] ?>">
                   <button class="btn-act btn-edit" type="submit"><i class="fas fa-lock-open"></i> Reopen</button>
