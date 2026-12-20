@@ -6,13 +6,15 @@ require 'mydb.php';
 $createdBy = $_SESSION['username'] ?? null;
 
 // ── Announcement voice files (generated in ElevenLabs, copied in by hand) ──
-//    voice/order_number.mp3  +  voice/0.mp3 … voice/9.mp3
-$voiceFiles   = [];
-$voiceMissing = [];
-foreach (array_merge(['order_number'], range(0, 9)) as $vk) {
-    $vf = __DIR__ . "/voice/{$vk}.mp3";
-    if (is_file($vf)) $voiceFiles[(string) $vk] = "voice/{$vk}.mp3?v=" . filemtime($vf);
-    else              $voiceMissing[] = "{$vk}.mp3";
+//    voice/{female|male}/order_number.mp3  +  0.mp3 … 9.mp3
+$voiceFiles   = ['female' => [], 'male' => []];
+$voiceMissing = ['female' => [], 'male' => []];
+foreach (array_keys($voiceFiles) as $vg) {
+    foreach (array_merge(['order_number'], range(0, 9)) as $vk) {
+        $vf = __DIR__ . "/voice/{$vg}/{$vk}.mp3";
+        if (is_file($vf)) $voiceFiles[$vg][(string) $vk] = "voice/{$vg}/{$vk}.mp3?v=" . filemtime($vf);
+        else              $voiceMissing[$vg][] = "{$vk}.mp3";
+    }
 }
 
 // ── AJAX: today's orders for the right sidebar ──────────────────────────────
@@ -667,8 +669,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     .tod-stats strong { color: var(--t1); font-family: 'DM Mono', monospace; }
     .tod-voice { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .tod-voice-lbl { font-size: .74rem; color: var(--t3); font-weight: 600; display: flex; align-items: center; gap: 5px; }
+    .tod-gender { display: inline-flex; margin-left: auto; border: 1px solid var(--border); border-radius: var(--rs); overflow: hidden; }
+    .tod-gender button {
+      border: 0; background: var(--surface); color: var(--t3); font-family: inherit;
+      font-size: 1rem; line-height: 1; padding: 0 8px; height: 28px; cursor: pointer; display: inline-flex; align-items: center;
+    }
+    .tod-gender button + button { border-left: 1px solid var(--border); }
+    .tod-gender button:hover { background: var(--bsoft); color: var(--t1); }
+    .tod-gender button.active { background: var(--violet); color: #fff; }
     .tod-voice-name.warn { color: var(--amber); white-space: normal; }
     .tod-voice-name { font-size: .68rem; color: var(--t4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1em; }
+    .tod-voice-name:empty { display: none; }
     .tod-list { flex: 1; overflow-y: auto; padding: 8px 10px 16px; display: flex; flex-direction: column; gap: 6px; }
     .tod-empty { text-align: center; color: var(--t4); font-size: .82rem; padding: 30px 10px; }
     .tod-card {
@@ -1041,6 +1052,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </div>
     <div class="tod-voice">
       <span class="tod-voice-lbl"><i class="fas fa-volume-high"></i> Announce voice</span>
+      <div class="tod-gender" id="todGender">
+        <button type="button" data-g="female" title="Female voice" aria-label="Female voice">👩</button>
+        <button type="button" data-g="male" title="Male voice" aria-label="Male voice">👨</button>
+      </div>
       <button type="button" class="tod-ibtn" id="todVoiceTest" title="Test: announce the newest order"><i class="fas fa-play"></i></button>
     </div>
     <div class="tod-voice-name" id="todVoiceName"></div>
@@ -1466,9 +1481,13 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
   }
 
   /* ── Voice files: "Order number" then each digit, one by one with a pause ──
-     Files live in voice/ : order_number.mp3, 0.mp3 … 9.mp3 (see voice/README.txt) */
-  const VOICE_FILES   = <?= json_encode($voiceFiles, JSON_UNESCAPED_SLASHES) ?>;
-  const VOICE_MISSING = <?= json_encode($voiceMissing) ?>;
+     Files live in voice/female/ and voice/male/ : order_number.mp3, 0.mp3 … 9.mp3 */
+  const VOICES        = <?= json_encode($voiceFiles, JSON_UNESCAPED_SLASHES | JSON_FORCE_OBJECT) ?>;
+  const VOICES_MISSING = <?= json_encode($voiceMissing) ?>;
+  const GENDER_KEY    = 'tod_voice_gender';
+  let gender = localStorage.getItem(GENDER_KEY) === 'male' ? 'male' : 'female';
+  let VOICE_FILES   = VOICES[gender];
+  let VOICE_MISSING = VOICES_MISSING[gender];
   const GAP_AFTER_INTRO = 0.45;   // seconds of silence after "Order number"
   const GAP_DIGIT       = 0.35;   // seconds of silence between digits  → "3 … 7 … 2 … 2 … 7"
   const bufCache = {};
@@ -1498,27 +1517,38 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
 
   function loadClip(key) {
     const url = VOICE_FILES[key];
-    if (!url) return Promise.reject(new Error(`voice/${key}.mp3 is missing`));
-    if (!bufCache[key]) {
-      bufCache[key] = fetch(url)
-        .then(r => { if (!r.ok) throw new Error(`voice/${key}.mp3 not found`); return r.arrayBuffer(); })
+    if (!url) return Promise.reject(new Error(`voice/${gender}/${key}.mp3 is missing`));
+    if (!bufCache[url]) {
+      bufCache[url] = fetch(url)
+        .then(r => { if (!r.ok) throw new Error(`voice/${gender}/${key}.mp3 not found`); return r.arrayBuffer(); })
         .then(ab => new Promise((res, rej) => ctx().decodeAudioData(ab, res, rej)))
         .then(trimSilence)
-        .catch(e => { delete bufCache[key]; throw e; });
+        .catch(e => { delete bufCache[url]; throw e; });
     }
-    return bufCache[key];
+    return bufCache[url];
   }
 
   function paintVoice() {
     const el = document.getElementById('todVoiceName');
+    document.querySelectorAll('#todGender button').forEach(b => b.classList.toggle('active', b.dataset.g === gender));
     if (VOICE_MISSING.length) {
       el.classList.add('warn');
-      el.textContent = 'Missing in voice/ folder: ' + VOICE_MISSING.join(', ');
+      el.textContent = `Missing in voice/${gender}/ folder: ` + VOICE_MISSING.join(', ');
     } else {
       el.classList.remove('warn');
-      el.textContent = 'Says: "Order number … 3 … 7 … 2 … 2 … 7"';
+      el.textContent = '';
     }
   }
+
+  document.getElementById('todGender').addEventListener('click', e => {
+    const b = e.target.closest('button[data-g]');
+    if (!b) return;
+    gender = b.dataset.g;
+    try { localStorage.setItem(GENDER_KEY, gender); } catch (err) {}
+    VOICE_FILES   = VOICES[gender];
+    VOICE_MISSING = VOICES_MISSING[gender];
+    paintVoice();
+  });
 
   /* ── One announcement at a time on this device (shared across tabs via localStorage) ── */
   const LOCK_KEY = 'tod_announce_lock';
