@@ -642,7 +642,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       display: flex; flex-direction: column; z-index: 190;
     }
     .tod-head {
-      height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 8px;
+      height: 54px; flex-shrink: 0; display: flex; align-items: center; gap: 8px;
       padding: 0 10px 0 12px; border-bottom: 1px solid var(--border); background: var(--surface-2);
     }
     .tod-title { font-size: .9375rem; font-weight: 700; color: var(--t1); line-height: 1.15; }
@@ -734,8 +734,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     @media (min-width: 1200px) {
       .page-shell { margin-right: var(--tod-w); }
-      .top-bar { margin-right: calc(-1 * var(--tod-w)); }
-      .tod-panel { top: 54px; }
     }
     @media (max-width: 1199.98px) {
       .tod-toggle { display: inline-flex; }
