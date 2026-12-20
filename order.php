@@ -620,7 +620,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     /* ── Today's Orders — right sidebar ─────── */
-    :root { --tod-w: 290px; }
+    :root { --tod-w: 260px; }
     .tod-toggle {
       display: none; align-items: center; gap: 6px;
       height: 32px; padding: 0 11px; margin-left: 8px;
@@ -642,8 +642,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       display: flex; flex-direction: column; z-index: 190;
     }
     .tod-head {
-      height: 54px; flex-shrink: 0; display: flex; align-items: center; gap: 8px;
-      padding: 0 12px 0 14px; border-bottom: 1px solid var(--border); background: var(--surface-2);
+      height: 44px; flex-shrink: 0; display: flex; align-items: center; gap: 8px;
+      padding: 0 10px 0 12px; border-bottom: 1px solid var(--border); background: var(--surface-2);
     }
     .tod-title { font-size: .9375rem; font-weight: 700; color: var(--t1); line-height: 1.15; }
     .tod-date  { font-size: .72rem; color: var(--t4); }
@@ -657,7 +657,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     .tod-ibtn:hover { background: var(--bsoft); color: var(--t1); }
     .tod-ibtn.on { background: var(--green-bg); border-color: var(--green-b); color: var(--green); }
     .tod-ibtn.tod-close { display: none; }
-    .tod-tools { padding: 10px 12px 8px; border-bottom: 1px solid var(--bsoft); display: flex; flex-direction: column; gap: 7px; }
+    .tod-tools { padding: 8px 10px 6px; border-bottom: 1px solid var(--bsoft); display: flex; flex-direction: column; gap: 7px; }
     .tod-search {
       width: 100%; height: 32px; padding: 0 10px 0 30px;
       border: 1.5px solid var(--border); border-radius: var(--rs);
@@ -680,11 +680,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     .tod-voice-name.warn { color: var(--amber); white-space: normal; }
     .tod-voice-name { font-size: .68rem; color: var(--t4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1em; }
     .tod-voice-name:empty { display: none; }
-    .tod-list { flex: 1; overflow-y: auto; padding: 8px 10px 16px; display: flex; flex-direction: column; gap: 6px; }
+    .tod-list { flex: 1; overflow-y: auto; padding: 6px 8px 12px; display: flex; flex-direction: column; gap: 4px; }
     .tod-empty { text-align: center; color: var(--t4); font-size: .82rem; padding: 30px 10px; }
     .tod-card {
-      display: flex; align-items: center; gap: 10px;
-      padding: 8px 8px 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+      display: flex; align-items: center; gap: 8px;
+      padding: 5px 6px 5px 9px; border: 1px solid var(--border); border-radius: 6px;
       background: var(--surface); transition: border-color .15s, background .15s;
     }
     .tod-card:hover { border-color: var(--blue-b); background: #fbfdff; }
@@ -692,19 +692,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     .tod-card.is-new  { animation: todFlash 2.4s ease-out; }
     @keyframes todFlash { 0%,30% { background: #fef9c3; border-color: #facc15; } 100% { background: var(--surface); } }
     .tod-card.cancelled .tod-id, .tod-card.cancelled .tod-name { text-decoration: line-through; color: var(--t4); }
+    .tod-info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; line-height: 1.25; }
+    .tod-row1, .tod-row3 { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
     .tod-id {
-      font-family: 'DM Mono', monospace; font-size: 1.05rem; font-weight: 600; color: var(--t1);
-      min-width: 52px; line-height: 1;
+      font-family: 'DM Mono', monospace; font-size: 1rem; font-weight: 700; color: var(--t1); line-height: 1.1;
     }
-    .tod-info { flex: 1; min-width: 0; }
+    .tod-time { font-size: .72rem; color: var(--t1); font-weight: 500; white-space: nowrap; display: inline-flex; align-items: center; gap: 4px; }
+    .tod-time i { font-size: .65rem; }
     .tod-name { font-size: .8rem; font-weight: 600; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    .tod-meta { font-size: .7rem; color: var(--t4); display: flex; gap: 6px; align-items: center; margin-top: 2px; }
+    .tod-noname { color: var(--t4); font-weight: 500; font-style: italic; }
+    .tod-amt { font-family: 'DM Mono', monospace; font-size: .8rem; font-weight: 600; color: var(--t1); }
     .tod-st { font-size: .62rem; font-weight: 700; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; letter-spacing: .03em; }
     .tod-st.paid      { background: var(--green-bg); color: var(--green); }
     .tod-st.pending   { background: var(--amber-bg); color: var(--amber); }
     .tod-st.cancelled { background: var(--red-bg);   color: var(--red); }
-    .tod-acts { display: flex; gap: 3px; flex-shrink: 0; }
-    .tod-acts .tod-ibtn { width: 28px; height: 28px; font-size: .72rem; }
+    .tod-acts { display: flex; flex-direction: column; gap: 3px; flex-shrink: 0; }
+    .tod-acts .tod-ibtn { width: 26px; height: 24px; font-size: .7rem; }
     .tod-acts .tod-say:hover   { background: var(--violet-bg); color: var(--violet); border-color: #ddd6fe; }
     .tod-acts .tod-print:hover { background: var(--blue-bg);   color: var(--blue);   border-color: var(--blue-b); }
     .tod-ibtn.speaking { background: var(--violet); color: #fff; border-color: var(--violet); }
@@ -716,6 +719,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     .tod-card.announcing .tod-say { background: var(--violet); color: #fff; border-color: var(--violet); }
     @keyframes todSpeak { 0%,100% { box-shadow: 0 0 0 2px rgba(124,58,237,.25); } 50% { box-shadow: 0 0 0 5px rgba(124,58,237,.12); } }
     .tod-panel.tod-busy .tod-card:not(.announcing) .tod-say { opacity: .4; cursor: not-allowed; }
+    .tod-card.announcing .tod-say:hover { background: var(--red); border-color: var(--red); color: #fff; }
+    .tod-ibtn.tod-stop { display: none; background: var(--red-bg); color: var(--red); border-color: #fecaca; }
+    .tod-ibtn.tod-stop:hover { background: var(--red); color: #fff; border-color: var(--red); }
+    .tod-panel.tod-busy .tod-ibtn.tod-stop { display: inline-flex; }
     .tod-toast {
       position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
       background: #111827; color: #fff; padding: 9px 16px; border-radius: 8px;
@@ -727,6 +734,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     @media (min-width: 1200px) {
       .page-shell { margin-right: var(--tod-w); }
+      .top-bar { margin-right: calc(-1 * var(--tod-w)); }
+      .tod-panel { top: 54px; }
     }
     @media (max-width: 1199.98px) {
       .tod-toggle { display: inline-flex; }
@@ -1057,6 +1066,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         <button type="button" data-g="male" title="Male voice" aria-label="Male voice">👨</button>
       </div>
       <button type="button" class="tod-ibtn" id="todVoiceTest" title="Test: announce the newest order"><i class="fas fa-play"></i></button>
+      <button type="button" class="tod-ibtn tod-stop" id="todVoiceStop" title="Stop the announcement"><i class="fas fa-stop"></i></button>
     </div>
     <div class="tod-voice-name" id="todVoiceName"></div>
   </div>
@@ -1573,11 +1583,51 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
     const l = readLock();
     const id = l ? l.id : null;
     panel.classList.toggle('tod-busy', !!id);
-    listEl.querySelectorAll('.tod-card').forEach(c => c.classList.toggle('announcing', c.dataset.id === id));
+    listEl.querySelectorAll('.tod-card').forEach(c => {
+      const on = c.dataset.id === id;
+      c.classList.toggle('announcing', on);
+      const say = c.querySelector('.tod-say');
+      if (say) {
+        say.innerHTML = on ? '<i class="fas fa-stop"></i>' : '<i class="fas fa-volume-high"></i>';
+        say.title = on ? `Stop announcing order #${c.dataset.id}` : `Announce order #${c.dataset.id}`;
+      }
+    });
     clearTimeout(lockTimer);
     if (l) lockTimer = setTimeout(paintAnnouncing, l.until - Date.now() + 50);   // auto-clear a stale lock
   }
-  window.addEventListener('storage', e => { if (e.key === LOCK_KEY) paintAnnouncing(); });
+  window.addEventListener('storage', e => {
+    if (e.key === LOCK_KEY) paintAnnouncing();
+    if (e.key === STOP_KEY && e.newValue) {
+      try { if (JSON.parse(e.newValue).tab === myTab) stopLocal(); } catch (err) {}
+    }
+  });
+
+  /* ── Stop: cuts the announcement playing in this tab, or asks the tab that owns it to stop ── */
+  const STOP_KEY = 'tod_announce_stop';
+  let cur = null;               // { stopped, sources[], timer, wake } of this tab's announcement
+
+  function stopLocal() {
+    if (!cur) return false;
+    cur.stopped = true;
+    cur.sources.forEach(s => { try { s.stop(); } catch (e) {} });
+    clearTimeout(cur.timer);
+    if (cur.wake) cur.wake();
+    return true;
+  }
+
+  function stopAnnouncement() {
+    const l = readLock();
+    if (!stopLocal() && l) {
+      try {
+        localStorage.setItem(STOP_KEY, JSON.stringify({ tab: l.tab, at: Date.now() }));
+        localStorage.removeItem(LOCK_KEY);
+      } catch (e) {}
+    }
+    clearLock();
+    paintAnnouncing();
+    toast('Announcement stopped');
+  }
+  document.getElementById('todVoiceStop').addEventListener('click', stopAnnouncement);
 
   async function announce(orderId, btn) {
     const busy = readLock();
@@ -1591,22 +1641,26 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
     writeLock(orderId, 20000);                            // provisional, while clips load
     paintAnnouncing();
     if (btn) btn.classList.add('speaking');
+    const run = cur = { stopped: false, sources: [], timer: null, wake: null };
     try {
       const bufs = await Promise.all(keys.map(loadClip));
+      if (run.stopped) return;                           // stopped while clips were loading
       const c = ctx();
       chime();
       let t = c.currentTime + 0.7;                       // after the chime
       bufs.forEach((b, i) => {
         const src = c.createBufferSource();
         src.buffer = b; src.connect(c.destination); src.start(t);
+        run.sources.push(src);
         t += b.duration + (i === 0 ? GAP_AFTER_INTRO : GAP_DIGIT);
       });
       const ms = (t - c.currentTime) * 1000;
       writeLock(orderId, ms + 300);                      // exact length of this announcement
-      await new Promise(r => setTimeout(r, ms));
+      await new Promise(r => { run.wake = r; run.timer = setTimeout(r, ms); });
     } catch (e) {
-      toast('Could not play voice: ' + e.message);
+      if (!run.stopped) toast('Could not play voice: ' + e.message);
     } finally {
+      if (cur === run) cur = null;
       clearLock();
       paintAnnouncing();
       if (btn) btn.classList.remove('speaking');
@@ -1659,10 +1713,10 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
                    String(o.order_id) === currentId ? 'current' : '',
                    newIds && newIds.has(String(o.order_id)) ? 'is-new' : ''].join(' ');
       return `<div class="${cls}" data-id="${id}">
-          <div class="tod-id">#${id}</div>
           <div class="tod-info">
-            <div class="tod-name" title="${escapeHtml(o.customer_name)}">${escapeHtml(o.customer_name)}</div>
-            <div class="tod-meta"><span>${fmtTime(o.created_at)}</span><span>৳${Math.round(parseFloat(o.total_amount) || 0)}</span><span class="tod-st ${st}">${st}</span></div>
+            <div class="tod-row1"><span class="tod-id">#${id}</span><span class="tod-time"><i class="far fa-clock"></i> ${fmtTime(o.created_at)}</span></div>
+            <div class="tod-name" title="${escapeHtml(o.customer_name)}">${escapeHtml(o.customer_name) || '<span class="tod-noname">Walk-in</span>'}</div>
+            <div class="tod-row3"><span class="tod-amt">৳${Math.round(parseFloat(o.total_amount) || 0).toLocaleString('en-IN')}</span><span class="tod-st ${st}">${st}</span></div>
           </div>
           <div class="tod-acts">
             <button type="button" class="tod-ibtn tod-say" data-act="say" title="Announce order #${id}"><i class="fas fa-volume-high"></i></button>
@@ -1679,7 +1733,10 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
     const id = btn.closest('.tod-card').dataset.id;
     const order = orders.find(o => String(o.order_id) === id);
     if (!order) return;
-    if (btn.dataset.act === 'say') announce(order.order_id, btn);
+    if (btn.dataset.act === 'say') {
+      if (btn.closest('.tod-card').classList.contains('announcing')) stopAnnouncement();
+      else announce(order.order_id, btn);
+    }
     else printOne(order, btn);
   });
   searchEl.addEventListener('input', () => render());
