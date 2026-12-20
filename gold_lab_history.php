@@ -250,7 +250,7 @@ $renderBill = function (array $report, array $items) use ($bank, $fixedNote, $fi
       <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num">Advance Paid:</td><td class="num"><?= h(amb_money($advance)) ?></td></tr>
       <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num"><b>Due:</b></td><td class="num"><?= h(amb_money($due)) ?></td></tr>
       <?php endif; ?>
-      <tr><td colspan="5" class="words">In Word: <?= h(amb_in_words($report['grand_total'])) ?><?= $report['payment_status'] === 'paid' ? ' &nbsp;&nbsp; Paid' : '' ?></td></tr>
+      <tr><td colspan="5" class="words">Due In Word: <?= h(amb_in_words($due)) ?><?= $report['payment_status'] === 'paid' ? ' &nbsp;&nbsp; Paid' : '' ?></td></tr>
       <?php if ($services): ?>
       <tr><td colspan="5" class="svc serif"><b>Services Included:</b>
         <ol class="svc-list"><?php foreach ($services as $s): ?><li><?= h($s) ?></li><?php endforeach; ?></ol></td></tr>
