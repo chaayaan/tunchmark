@@ -5,6 +5,58 @@ require 'mydb.php';
 // Get username from session
 $createdBy = $_SESSION['username'] ?? null;
 
+// ── Announcement voice files (generated in ElevenLabs, copied in by hand) ──
+//    voice/order_number.mp3  +  voice/0.mp3 … voice/9.mp3
+$voiceFiles   = [];
+$voiceMissing = [];
+foreach (array_merge(['order_number'], range(0, 9)) as $vk) {
+    $vf = __DIR__ . "/voice/{$vk}.mp3";
+    if (is_file($vf)) $voiceFiles[(string) $vk] = "voice/{$vk}.mp3?v=" . filemtime($vf);
+    else              $voiceMissing[] = "{$vk}.mp3";
+}
+
+// ── AJAX: today's orders for the right sidebar ──────────────────────────────
+if (isset($_GET['today_orders'])) {
+    $orders = [];
+    $res = mysqli_query($conn,
+        "SELECT order_id, customer_id, customer_name, customer_phone, customer_address,
+                manufacturer, box_no, status, created_by, created_at
+         FROM orders
+         WHERE created_at >= CURDATE() AND created_at < CURDATE() + INTERVAL 1 DAY
+         ORDER BY order_id DESC");
+    if ($res) {
+        while ($row = mysqli_fetch_assoc($res)) {
+            $row['id']           = $row['order_id'];
+            $row['items']        = [];
+            $row['total_amount'] = 0;
+            $orders[$row['order_id']] = $row;
+        }
+    }
+    if ($orders) {
+        $res = mysqli_query($conn,
+            "SELECT bi.order_id, bi.karat, bi.weight, bi.quantity, bi.unit_price, bi.total_price,
+                    i.name AS item_name, s.name AS service_name
+             FROM bill_items bi
+             LEFT JOIN items    i ON bi.item_id    = i.id
+             LEFT JOIN services s ON bi.service_id = s.id
+             WHERE bi.order_id IN (" . implode(',', array_map('intval', array_keys($orders))) . ")
+             ORDER BY bi.bill_item_id ASC");
+        if ($res) {
+            while ($row = mysqli_fetch_assoc($res)) {
+                $oid = $row['order_id'];
+                if (!isset($orders[$oid])) continue;
+                $orders[$oid]['items'][]       = $row;
+                $orders[$oid]['total_amount'] += floatval($row['total_price']);
+            }
+        }
+    }
+    while (ob_get_level()) ob_end_clean();
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode(['date' => date('d M Y'), 'orders' => array_values($orders)], JSON_UNESCAPED_UNICODE);
+    exit;
+}
+
 // Fetch items and services from database
 $items = [];
 $services = [];
@@ -564,6 +616,108 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       .top-bar    { top: 52px; }
       .main       { padding: 14px 14px 50px; }
     }
+
+    /* ── Today's Orders — right sidebar ─────── */
+    :root { --tod-w: 290px; }
+    .tod-toggle {
+      display: none; align-items: center; gap: 6px;
+      height: 32px; padding: 0 11px; margin-left: 8px;
+      border: 1.5px solid var(--border); border-radius: var(--rs);
+      background: var(--surface); color: var(--t2);
+      font-family: inherit; font-size: .8rem; font-weight: 600; cursor: pointer;
+    }
+    .tod-toggle:hover { background: var(--surface-2); }
+    .tod-count-pill {
+      min-width: 20px; height: 18px; padding: 0 5px; border-radius: 9px;
+      background: var(--blue); color: #fff; font-size: .7rem; font-weight: 700;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-family: 'DM Mono', monospace;
+    }
+    .tod-panel {
+      position: fixed; top: 0; right: 0; bottom: 0; width: var(--tod-w);
+      background: var(--surface); border-left: 1px solid var(--border);
+      box-shadow: -2px 0 10px rgba(0,0,0,.04);
+      display: flex; flex-direction: column; z-index: 190;
+    }
+    .tod-head {
+      height: 54px; flex-shrink: 0; display: flex; align-items: center; gap: 8px;
+      padding: 0 12px 0 14px; border-bottom: 1px solid var(--border); background: var(--surface-2);
+    }
+    .tod-title { font-size: .9375rem; font-weight: 700; color: var(--t1); line-height: 1.15; }
+    .tod-date  { font-size: .72rem; color: var(--t4); }
+    .tod-head-btns { margin-left: auto; display: flex; gap: 4px; }
+    .tod-ibtn {
+      width: 30px; height: 30px; border-radius: var(--rs);
+      border: 1px solid var(--border); background: var(--surface); color: var(--t3);
+      display: inline-flex; align-items: center; justify-content: center;
+      font-size: .8rem; cursor: pointer; transition: all .12s;
+    }
+    .tod-ibtn:hover { background: var(--bsoft); color: var(--t1); }
+    .tod-ibtn.on { background: var(--green-bg); border-color: var(--green-b); color: var(--green); }
+    .tod-ibtn.tod-close { display: none; }
+    .tod-tools { padding: 10px 12px 8px; border-bottom: 1px solid var(--bsoft); display: flex; flex-direction: column; gap: 7px; }
+    .tod-search {
+      width: 100%; height: 32px; padding: 0 10px 0 30px;
+      border: 1.5px solid var(--border); border-radius: var(--rs);
+      font-family: inherit; font-size: .82rem; outline: none;
+      background: var(--surface) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2.5'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 10px center;
+    }
+    .tod-search:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(37,99,235,.1); }
+    .tod-stats { display: flex; justify-content: space-between; font-size: .74rem; color: var(--t3); }
+    .tod-stats strong { color: var(--t1); font-family: 'DM Mono', monospace; }
+    .tod-voice { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .tod-voice-lbl { font-size: .74rem; color: var(--t3); font-weight: 600; display: flex; align-items: center; gap: 5px; }
+    .tod-voice-name.warn { color: var(--amber); white-space: normal; }
+    .tod-voice-name { font-size: .68rem; color: var(--t4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 1em; }
+    .tod-list { flex: 1; overflow-y: auto; padding: 8px 10px 16px; display: flex; flex-direction: column; gap: 6px; }
+    .tod-empty { text-align: center; color: var(--t4); font-size: .82rem; padding: 30px 10px; }
+    .tod-card {
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 8px 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+      background: var(--surface); transition: border-color .15s, background .15s;
+    }
+    .tod-card:hover { border-color: var(--blue-b); background: #fbfdff; }
+    .tod-card.current { border-color: var(--green); background: var(--green-bg); }
+    .tod-card.is-new  { animation: todFlash 2.4s ease-out; }
+    @keyframes todFlash { 0%,30% { background: #fef9c3; border-color: #facc15; } 100% { background: var(--surface); } }
+    .tod-card.cancelled .tod-id, .tod-card.cancelled .tod-name { text-decoration: line-through; color: var(--t4); }
+    .tod-id {
+      font-family: 'DM Mono', monospace; font-size: 1.05rem; font-weight: 600; color: var(--t1);
+      min-width: 52px; line-height: 1;
+    }
+    .tod-info { flex: 1; min-width: 0; }
+    .tod-name { font-size: .8rem; font-weight: 600; color: var(--t2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .tod-meta { font-size: .7rem; color: var(--t4); display: flex; gap: 6px; align-items: center; margin-top: 2px; }
+    .tod-st { font-size: .62rem; font-weight: 700; text-transform: uppercase; padding: 1px 5px; border-radius: 3px; letter-spacing: .03em; }
+    .tod-st.paid      { background: var(--green-bg); color: var(--green); }
+    .tod-st.pending   { background: var(--amber-bg); color: var(--amber); }
+    .tod-st.cancelled { background: var(--red-bg);   color: var(--red); }
+    .tod-acts { display: flex; gap: 3px; flex-shrink: 0; }
+    .tod-acts .tod-ibtn { width: 28px; height: 28px; font-size: .72rem; }
+    .tod-acts .tod-say:hover   { background: var(--violet-bg); color: var(--violet); border-color: #ddd6fe; }
+    .tod-acts .tod-print:hover { background: var(--blue-bg);   color: var(--blue);   border-color: var(--blue-b); }
+    .tod-ibtn.speaking { background: var(--violet); color: #fff; border-color: var(--violet); }
+    .tod-toast {
+      position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
+      background: #111827; color: #fff; padding: 9px 16px; border-radius: 8px;
+      font-size: .82rem; z-index: 3000; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+      opacity: 0; transition: opacity .2s; pointer-events: none;
+    }
+    .tod-toast.show { opacity: 1; }
+    .tod-backdrop { display: none; position: fixed; inset: 0; background: rgba(17,24,39,.4); z-index: 1040; }
+
+    @media (min-width: 1200px) {
+      .page-shell { margin-right: var(--tod-w); }
+    }
+    @media (max-width: 1199.98px) {
+      .tod-toggle { display: inline-flex; }
+      .tod-panel  { transform: translateX(100%); transition: transform .22s ease; z-index: 1050; box-shadow: -8px 0 24px rgba(0,0,0,.15); }
+      .tod-panel.open { transform: none; }
+      .tod-panel.open ~ .tod-backdrop { display: block; }
+      .tod-ibtn.tod-close { display: inline-flex; }
+    }
+    @media (max-width: 420px) { :root { --tod-w: 88vw; } }
+    @media print { .tod-panel, .tod-backdrop, .tod-toast { display: none !important; } }
   </style>
 </head>
 <body>
@@ -582,6 +736,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       <i class="fas fa-hashtag" style="font-size:.6rem;"></i>
       Order #<?= htmlspecialchars($nextOrderNo) ?>
     </div>
+    <button type="button" class="tod-toggle" id="todToggle" title="Today's orders">
+      <i class="fas fa-list-ol" style="font-size:.7rem;"></i> Today <span class="tod-count-pill" id="todTogglePill">0</span>
+    </button>
   </header>
 
   <div class="main">
@@ -854,6 +1011,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </form>
   </div><!-- /main -->
 </div><!-- /page-shell -->
+
+<!-- Today's Orders — right sidebar -->
+<aside class="tod-panel" id="todPanel" aria-label="Today's orders">
+  <div class="tod-head">
+    <span class="sec-ico i-blue"><i class="fas fa-list-ol"></i></span>
+    <div>
+      <div class="tod-title">Today's Orders</div>
+      <div class="tod-date" id="todDate"><?= date('d M Y') ?></div>
+    </div>
+    <div class="tod-head-btns">
+      <button type="button" class="tod-ibtn" id="todRefreshBtn" title="Refresh"><i class="fas fa-rotate"></i></button>
+      <button type="button" class="tod-ibtn tod-close" id="todCloseBtn" title="Close"><i class="fas fa-xmark"></i></button>
+    </div>
+  </div>
+  <div class="tod-tools">
+    <input type="search" class="tod-search" id="todSearch" placeholder="Search order # or name">
+    <div class="tod-stats">
+      <span>Orders: <strong id="todCount">0</strong></span>
+      <span>Total: <strong id="todTotal">৳0</strong></span>
+    </div>
+    <div class="tod-voice">
+      <span class="tod-voice-lbl"><i class="fas fa-volume-high"></i> Announce voice</span>
+      <button type="button" class="tod-ibtn" id="todVoiceTest" title="Test: announce the newest order"><i class="fas fa-play"></i></button>
+    </div>
+    <div class="tod-voice-name" id="todVoiceName"></div>
+  </div>
+  <div class="tod-list" id="todList">
+    <div class="tod-empty"><i class="fas fa-spinner fa-spin"></i> Loading…</div>
+  </div>
+</aside>
+<div class="tod-backdrop" id="todBackdrop"></div>
 
 <div id="qrTestArea"></div>
 
@@ -1130,7 +1318,7 @@ function buildReceiptHtml(bill, qrURL) {
     : `<div class="c" style="margin:8px 0;padding:4px;border:2px dashed #ccc;">
          <div style="width:60px;height:60px;border:2px dashed #999;margin:0 auto;display:flex;align-items:center;justify-content:center;font-size:10px;color:#999;">QR</div>
        </div>`;
-  const d = new Date().toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true});
+  const d = (bill.created_at ? new Date(String(bill.created_at).replace(' ','T')) : new Date()).toLocaleString('en-GB',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true});
   return `<html><head><meta charset="utf-8"><style>
     body{font-family:Arial,sans-serif;font-size:12px;margin:4px;line-height:1.3;max-width:80mm;}
     .c{text-align:center;} hr{border:none;border-top:1px dashed #000;margin:4px 0;}
@@ -1227,6 +1415,235 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
   btn.disabled = true;
   btn.innerHTML = '<i class="fas fa-spinner fa-spin" style="font-size:.7rem;"></i> Processing…';
 });
+
+/* ══════════════════════════════════════════════════════════════
+   Today's Orders sidebar — list, announce (voice), print token
+   ══════════════════════════════════════════════════════════════ */
+(function () {
+  const POLL_MS   = 20000;
+  const listEl    = document.getElementById('todList');
+  const panel     = document.getElementById('todPanel');
+  const searchEl  = document.getElementById('todSearch');
+  const currentId = window.billData ? String(window.billData.order_id) : null;
+
+  let orders   = [];
+  let known    = null;          // Set of order ids already seen (null = first load)
+  let audioCtx = null;
+
+  /* ── toast ── */
+  let toastT;
+  function toast(msg) {
+    let t = document.querySelector('.tod-toast');
+    if (!t) { t = document.createElement('div'); t.className = 'tod-toast'; document.body.appendChild(t); }
+    t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600);
+  }
+
+  /* ── sound: chime + spoken order number ── */
+  function chime() {
+    try {
+      audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume();
+      const now = audioCtx.currentTime;
+      [[880, 0], [1320, .18]].forEach(([f, t]) => {
+        const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.type = 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, now + t);
+        g.gain.exponentialRampToValueAtTime(0.35, now + t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + t + 0.45);
+        o.connect(g).connect(audioCtx.destination);
+        o.start(now + t); o.stop(now + t + 0.5);
+      });
+    } catch (e) {}
+  }
+
+  /* ── Voice files: "Order number" then each digit, one by one with a pause ──
+     Files live in voice/ : order_number.mp3, 0.mp3 … 9.mp3 (see voice/README.txt) */
+  const VOICE_FILES   = <?= json_encode($voiceFiles, JSON_UNESCAPED_SLASHES) ?>;
+  const VOICE_MISSING = <?= json_encode($voiceMissing) ?>;
+  const GAP_AFTER_INTRO = 0.45;   // seconds of silence after "Order number"
+  const GAP_DIGIT       = 0.35;   // seconds of silence between digits  → "3 … 7 … 2 … 2 … 7"
+  const bufCache = {};
+
+  function ctx() {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    return audioCtx;
+  }
+
+  /** Cut leading/trailing silence so every pause is exactly GAP_* long. */
+  function trimSilence(buf) {
+    const data = buf.getChannelData(0);
+    let peak = 0;
+    for (let i = 0; i < data.length; i++) { const a = Math.abs(data[i]); if (a > peak) peak = a; }
+    const th = Math.max(0.01, peak * 0.05);
+    let a = 0, b = data.length - 1;
+    while (a < b && Math.abs(data[a]) < th) a++;
+    while (b > a && Math.abs(data[b]) < th) b--;
+    const pad = Math.round(buf.sampleRate * 0.05);
+    a = Math.max(0, a - pad); b = Math.min(data.length - 1, b + pad);
+    const len = Math.max(1, b - a + 1);
+    const out = ctx().createBuffer(buf.numberOfChannels, len, buf.sampleRate);
+    for (let c = 0; c < buf.numberOfChannels; c++) out.copyToChannel(buf.getChannelData(c).subarray(a, a + len), c);
+    return out;
+  }
+
+  function loadClip(key) {
+    const url = VOICE_FILES[key];
+    if (!url) return Promise.reject(new Error(`voice/${key}.mp3 is missing`));
+    if (!bufCache[key]) {
+      bufCache[key] = fetch(url)
+        .then(r => { if (!r.ok) throw new Error(`voice/${key}.mp3 not found`); return r.arrayBuffer(); })
+        .then(ab => new Promise((res, rej) => ctx().decodeAudioData(ab, res, rej)))
+        .then(trimSilence)
+        .catch(e => { delete bufCache[key]; throw e; });
+    }
+    return bufCache[key];
+  }
+
+  function paintVoice() {
+    const el = document.getElementById('todVoiceName');
+    if (VOICE_MISSING.length) {
+      el.classList.add('warn');
+      el.textContent = 'Missing in voice/ folder: ' + VOICE_MISSING.join(', ');
+    } else {
+      el.classList.remove('warn');
+      el.textContent = 'Says: "Order number … 3 … 7 … 2 … 2 … 7"';
+    }
+  }
+
+  async function announce(orderId, btn) {
+    const digits = String(orderId).replace(/\D/g, '').split('');
+    const keys   = ['order_number', ...digits];
+    const lacking = keys.filter(k => !VOICE_FILES[k]);
+    if (lacking.length) { toast('Missing voice file: ' + [...new Set(lacking)].map(k => k + '.mp3').join(', ')); return; }
+
+    if (btn) btn.classList.add('speaking');
+    try {
+      const bufs = await Promise.all(keys.map(loadClip));
+      const c = ctx();
+      chime();
+      let t = c.currentTime + 0.7;                       // after the chime
+      bufs.forEach((b, i) => {
+        const src = c.createBufferSource();
+        src.buffer = b; src.connect(c.destination); src.start(t);
+        t += b.duration + (i === 0 ? GAP_AFTER_INTRO : GAP_DIGIT);
+      });
+      await new Promise(r => setTimeout(r, (t - c.currentTime) * 1000));
+    } catch (e) {
+      toast('Could not play voice: ' + e.message);
+    } finally {
+      if (btn) btn.classList.remove('speaking');
+    }
+  }
+
+  document.getElementById('todVoiceTest').addEventListener('click', e => {
+    announce(orders[0] ? orders[0].order_id : 37227, e.currentTarget);
+  });
+
+  /* ── print one token copy ── */
+  async function printOne(order, btn) {
+    const orig = btn.innerHTML;
+    btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i>';
+    try {
+      let qr = null;
+      try { qr = await generateQRCode(order); } catch (e) {}
+      printSilent(buildReceiptHtml(order, qr));
+    } finally {
+      setTimeout(() => { btn.disabled = false; btn.innerHTML = orig; }, 800);
+    }
+  }
+
+  /* ── render ── */
+  function fmtTime(ts) {
+    const d = new Date(String(ts).replace(' ', 'T'));
+    return isNaN(d) ? '' : d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  }
+
+  function render(newIds) {
+    const q = searchEl.value.trim().toLowerCase();
+    const shown = orders.filter(o => !q ||
+      String(o.order_id).includes(q) || (o.customer_name || '').toLowerCase().includes(q) ||
+      (o.customer_phone || '').includes(q));
+
+    const active = orders.filter(o => o.status !== 'cancelled');
+    document.getElementById('todCount').textContent = orders.length;
+    document.getElementById('todTogglePill').textContent = orders.length;
+    document.getElementById('todTotal').textContent =
+      '৳' + Math.round(active.reduce((a, o) => a + (parseFloat(o.total_amount) || 0), 0)).toLocaleString('en-IN');
+
+    if (!shown.length) {
+      listEl.innerHTML = `<div class="tod-empty">${orders.length ? 'No matching orders' : 'No orders yet today'}</div>`;
+      return;
+    }
+    listEl.innerHTML = shown.map(o => {
+      const id  = escapeHtml(o.order_id);
+      const st  = escapeHtml(o.status || 'pending');
+      const cls = ['tod-card', st === 'cancelled' ? 'cancelled' : '',
+                   String(o.order_id) === currentId ? 'current' : '',
+                   newIds && newIds.has(String(o.order_id)) ? 'is-new' : ''].join(' ');
+      return `<div class="${cls}" data-id="${id}">
+          <div class="tod-id">#${id}</div>
+          <div class="tod-info">
+            <div class="tod-name" title="${escapeHtml(o.customer_name)}">${escapeHtml(o.customer_name)}</div>
+            <div class="tod-meta"><span>${fmtTime(o.created_at)}</span><span>৳${Math.round(parseFloat(o.total_amount) || 0)}</span><span class="tod-st ${st}">${st}</span></div>
+          </div>
+          <div class="tod-acts">
+            <button type="button" class="tod-ibtn tod-say" data-act="say" title="Announce order #${id}"><i class="fas fa-volume-high"></i></button>
+            <button type="button" class="tod-ibtn tod-print" data-act="print" title="Print token #${id}"><i class="fas fa-print"></i></button>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  listEl.addEventListener('click', e => {
+    const btn = e.target.closest('button[data-act]');
+    if (!btn) return;
+    const id = btn.closest('.tod-card').dataset.id;
+    const order = orders.find(o => String(o.order_id) === id);
+    if (!order) return;
+    if (btn.dataset.act === 'say') announce(order.order_id, btn);
+    else printOne(order, btn);
+  });
+  searchEl.addEventListener('input', () => render());
+
+  /* ── load / poll ── */
+  async function load(manual) {
+    const rb = document.getElementById('todRefreshBtn');
+    if (manual) rb.querySelector('i').classList.add('fa-spin');
+    try {
+      const res  = await fetch('order.php?today_orders=1', { cache: 'no-store', credentials: 'same-origin' });
+      const data = await res.json();
+      orders = data.orders || [];
+      document.getElementById('todDate').textContent = data.date || '';
+
+      const ids = new Set(orders.map(o => String(o.order_id)));
+      let fresh = new Set();
+      if (known) {
+        ids.forEach(id => { if (!known.has(id)) fresh.add(id); });
+      }
+      known = ids;
+      render(fresh);
+    } catch (e) {
+      if (!orders.length) listEl.innerHTML = '<div class="tod-empty">Could not load today\'s orders</div>';
+    } finally {
+      if (manual) setTimeout(() => rb.querySelector('i').classList.remove('fa-spin'), 400);
+    }
+  }
+  document.getElementById('todRefreshBtn').addEventListener('click', () => load(true));
+  setInterval(() => { if (!document.hidden) load(false); }, POLL_MS);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(false); });
+
+  /* ── drawer on smaller screens ── */
+  const openP  = () => panel.classList.add('open');
+  const closeP = () => panel.classList.remove('open');
+  document.getElementById('todToggle').addEventListener('click', openP);
+  document.getElementById('todCloseBtn').addEventListener('click', closeP);
+  document.getElementById('todBackdrop').addEventListener('click', closeP);
+
+  paintVoice();
+  load(false);
+})();
 </script>
 </body>
 </html>
