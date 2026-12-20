@@ -697,6 +697,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     .tod-acts .tod-say:hover   { background: var(--violet-bg); color: var(--violet); border-color: #ddd6fe; }
     .tod-acts .tod-print:hover { background: var(--blue-bg);   color: var(--blue);   border-color: var(--blue-b); }
     .tod-ibtn.speaking { background: var(--violet); color: #fff; border-color: var(--violet); }
+    .tod-card.announcing {
+      border-color: var(--violet); background: var(--violet-bg);
+      box-shadow: 0 0 0 2px rgba(124,58,237,.25); animation: todSpeak 1.2s ease-in-out infinite;
+    }
+    .tod-card.announcing .tod-id { color: var(--violet); }
+    .tod-card.announcing .tod-say { background: var(--violet); color: #fff; border-color: var(--violet); }
+    @keyframes todSpeak { 0%,100% { box-shadow: 0 0 0 2px rgba(124,58,237,.25); } 50% { box-shadow: 0 0 0 5px rgba(124,58,237,.12); } }
+    .tod-panel.tod-busy .tod-card:not(.announcing) .tod-say { opacity: .4; cursor: not-allowed; }
     .tod-toast {
       position: fixed; left: 50%; bottom: 22px; transform: translateX(-50%);
       background: #111827; color: #fff; padding: 9px 16px; border-radius: 8px;
@@ -1512,12 +1520,46 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
     }
   }
 
+  /* ── One announcement at a time on this device (shared across tabs via localStorage) ── */
+  const LOCK_KEY = 'tod_announce_lock';
+  const myTab    = Math.random().toString(36).slice(2);
+
+  function readLock() {
+    try {
+      const l = JSON.parse(localStorage.getItem(LOCK_KEY) || 'null');
+      return l && l.until > Date.now() ? l : null;
+    } catch (e) { return null; }
+  }
+  function writeLock(id, ms) {
+    try { localStorage.setItem(LOCK_KEY, JSON.stringify({ id: String(id), tab: myTab, until: Date.now() + ms })); } catch (e) {}
+  }
+  function clearLock() {
+    const l = readLock();
+    if (l && l.tab === myTab) { try { localStorage.removeItem(LOCK_KEY); } catch (e) {} }
+  }
+
+  let lockTimer = null;
+  function paintAnnouncing() {
+    const l = readLock();
+    const id = l ? l.id : null;
+    panel.classList.toggle('tod-busy', !!id);
+    listEl.querySelectorAll('.tod-card').forEach(c => c.classList.toggle('announcing', c.dataset.id === id));
+    clearTimeout(lockTimer);
+    if (l) lockTimer = setTimeout(paintAnnouncing, l.until - Date.now() + 50);   // auto-clear a stale lock
+  }
+  window.addEventListener('storage', e => { if (e.key === LOCK_KEY) paintAnnouncing(); });
+
   async function announce(orderId, btn) {
+    const busy = readLock();
+    if (busy) { toast(`Order #${busy.id} is being announced — please wait`); return; }
+
     const digits = String(orderId).replace(/\D/g, '').split('');
     const keys   = ['order_number', ...digits];
     const lacking = keys.filter(k => !VOICE_FILES[k]);
     if (lacking.length) { toast('Missing voice file: ' + [...new Set(lacking)].map(k => k + '.mp3').join(', ')); return; }
 
+    writeLock(orderId, 20000);                            // provisional, while clips load
+    paintAnnouncing();
     if (btn) btn.classList.add('speaking');
     try {
       const bufs = await Promise.all(keys.map(loadClip));
@@ -1529,10 +1571,14 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
         src.buffer = b; src.connect(c.destination); src.start(t);
         t += b.duration + (i === 0 ? GAP_AFTER_INTRO : GAP_DIGIT);
       });
-      await new Promise(r => setTimeout(r, (t - c.currentTime) * 1000));
+      const ms = (t - c.currentTime) * 1000;
+      writeLock(orderId, ms + 300);                      // exact length of this announcement
+      await new Promise(r => setTimeout(r, ms));
     } catch (e) {
       toast('Could not play voice: ' + e.message);
     } finally {
+      clearLock();
+      paintAnnouncing();
       if (btn) btn.classList.remove('speaking');
     }
   }
@@ -1594,6 +1640,7 @@ document.getElementById('orderForm').addEventListener('submit', function(e) {
           </div>
         </div>`;
     }).join('');
+    paintAnnouncing();
   }
 
   listEl.addEventListener('click', e => {
