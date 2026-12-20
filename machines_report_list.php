@@ -188,7 +188,7 @@ $hasFilter = ($q !== '' || $type !== '' || $dateFrom !== '' || $dateTo !== '');
         <div class="empty"><i class="fas fa-file-circle-question"></i>No reports found.<?= $hasFilter ? ' Try clearing the filters.' : '' ?></div>
       <?php else: ?>
       <table class="utbl">
-        <thead><tr><th>Date</th><th>Type</th><th>Customer</th><th>Instrument</th><th>Engineer</th><th style="text-align:right">Actions</th></tr></thead>
+        <thead><tr><th>Date</th><th>Type</th><th>Customer</th><th>Instrument</th><th>Engineer</th><th style="text-align:right">Amount Paid</th><th style="text-align:right">Actions</th></tr></thead>
         <tbody>
         <?php foreach ($rows as $r):
             $isInst = $r['report_type'] === 'installation'; ?>
@@ -198,6 +198,7 @@ $hasFilter = ($q !== '' || $type !== '' || $dateFrom !== '' || $dateTo !== '');
             <td data-label="Customer"><div class="fw-bold"><?= h($r['customer_name']) ?></div></td>
             <td data-label="Instrument"><div><?= h(trim($r['instrument_type'] . ' ' . $r['model']) ?: '—') ?></div><?php if ($r['instrument_sr_no']): ?><div class="muted mono"><?= h($r['instrument_sr_no']) ?></div><?php endif; ?></td>
             <td data-label="Engineer"><?= h($r['engineer_name'] ?: ($r['creator_name'] ?? '—')) ?></td>
+            <td data-label="Amount Paid" class="mono" style="text-align:right;white-space:nowrap;"><?= ($r['amount_paid'] ?? null) === null ? '<span class="muted">—</span>' : h(number_format((float)$r['amount_paid'], 0)) ?></td>
             <td class="td-act" style="text-align:right;white-space:nowrap;">
               <div class="d-flex gap-2 justify-content-end">
                 <a class="btn-act btn-edit" href="machines_report_form.php?id=<?= (int)$r['id'] ?>"><i class="fas fa-pen"></i> Edit</a>

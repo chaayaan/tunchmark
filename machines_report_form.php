@@ -61,7 +61,10 @@ $f = $report ?: [
     'working_hrs' => '', 'instrument_type' => '', 'model' => '', 'instrument_sr_no' => '', 'visit_type' => 'Physical', 'observations' => '',
     'additional_activities' => '', 'engineer_remarks' => '', 'customer_remarks' => '',
     'engineer_name' => $isEdit ? '' : ($_SESSION['name'] ?? ''),
+    'amount_paid' => '',
 ];
+// amount paid is whole taka only: show the stored DECIMAL without ".00" (blank = not recorded)
+if ($isEdit) $f['amount_paid'] = ($f['amount_paid'] ?? null) === null ? '' : (string)(int)round((float)$f['amount_paid']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!hash_equals($csrf, (string)($_POST['csrf'] ?? ''))) {
@@ -82,6 +85,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($f['email'] !== '' && !filter_var($f['email'], FILTER_VALIDATE_EMAIL)) $errors[] = "Email address is not valid.";
     if ($f['telephone'] !== '' && !preg_match('/^[0-9+\-()\s,\/]{5,40}$/', $f['telephone'])) $errors[] = "Telephone may contain only digits, spaces and + - ( ) , /";
     if (!in_array($f['visit_type'], ['Physical', 'Remote'], true)) $errors[] = "Invalid visit type.";
+    $f['amount_paid'] = str_replace(',', '', $f['amount_paid']);
+    if ($f['amount_paid'] !== '' && !preg_match('/^\d{1,9}$/', $f['amount_paid'])) $errors[] = "Amount paid must be a whole number (e.g. 1500), no decimals.";
 
     $checkLen($f['customer_name'], 150, 'Customer name');   $checkLen($f['customer_address'], 400, 'Address');
     $checkLen($f['contact_person'], 100, 'Contact person'); $checkLen($f['designation'], 100, 'Designation');
@@ -170,7 +175,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$errors) {
         $cols = ['report_type','lab_id','machine_id','report_date','customer_name','customer_address','contact_person','designation','telephone','email',
                  'work_start_date','completion_date','travel_time_hrs','working_hrs','instrument_type','model','instrument_sr_no',
-                 'visit_type','observations','additional_activities','engineer_remarks','customer_remarks','engineer_name'];
+                 'visit_type','observations','additional_activities','engineer_remarks','customer_remarks','engineer_name','amount_paid'];
         $vals = [];
         foreach ($cols as $c) $vals[] = ($f[$c] === '' && !in_array($c, ['report_type','report_date','customer_name'], true)) ? null : $f[$c];
 
@@ -525,6 +530,7 @@ $pageTitle = $isEdit ? 'Edit Report MR-' . str_pad((string)$reportId, 5, '0', ST
           <div class="col-12 col-md-6"><label class="lbl" for="engineer_remarks">Engineer's Remarks</label><textarea class="form-control" id="engineer_remarks" name="engineer_remarks" rows="3" maxlength="600"><?= h($f['engineer_remarks']) ?></textarea></div>
           <div class="col-12 col-md-6"><label class="lbl" for="customer_remarks">Customer's Remarks</label><textarea class="form-control" id="customer_remarks" name="customer_remarks" rows="3" maxlength="600"><?= h($f['customer_remarks']) ?></textarea></div>
           <div class="col-12 col-md-6"><label class="lbl" for="engineer_name">Engineer Name (printed under signature)</label><input type="text" class="form-control" id="engineer_name" name="engineer_name" maxlength="100" value="<?= h($f['engineer_name']) ?>"></div>
+          <div class="col-12 col-md-6"><label class="lbl" for="amount_paid">Amount Paid (not printed on the PDF)</label><input type="text" class="form-control" id="amount_paid" name="amount_paid" inputmode="numeric" autocomplete="off" maxlength="9" placeholder="e.g. 1500" value="<?= h($f['amount_paid']) ?>" oninput="this.value=this.value.replace(/\D/g,'')"></div>
         </div></div>
         <div class="action-bar">
           <a href="machines_report_list.php" class="btn-ghost">Cancel</a>
