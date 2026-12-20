@@ -7,6 +7,23 @@ if (isset($conn)) { $conn->set_charset('utf8mb4'); }
 if (!function_exists('h')) { function h($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); } }
 
 const AMB_MAX_ITEMS = 15;
+const AMB_MAX_SERVICES = 10;           // "Services Included" lines (preset + custom)
+// Preset "Services Included" lines offered as check boxes (new bills start with all of them ticked)
+const AMB_PRESET_SERVICES = [
+    'Yearly two physical services',
+    'Yearly one Calibration',
+    'All time online service',
+    'All kind of business support',
+];
+// stored as numbered lines ("1. ...\n2. ...") -> plain list without the numbers
+function amb_parse_services(?string $txt): array {
+    $out = [];
+    foreach (preg_split('/\R/', (string)$txt) as $ln) {
+        $ln = trim(preg_replace('/^\s*\d+[.)]\s*/', '', $ln));
+        if ($ln !== '') $out[] = $ln;
+    }
+    return $out;
+}
 
 if (empty($_SESSION['csrf_mb'])) $_SESSION['csrf_mb'] = bin2hex(random_bytes(32));
 $csrf = $_SESSION['csrf_mb'];
@@ -26,7 +43,7 @@ if ($isEdit) {
     $stmt->close();
     if (!$bill) { header("Location: machines_billing_list.php?msg=notfound"); exit; }
 
-    $stmt = $conn->prepare("SELECT service, unit_charge, total_amount FROM machines_billing_items WHERE billing_id = ? ORDER BY sr_no, id");
+    $stmt = $conn->prepare("SELECT service, quantity, unit_charge, total_amount FROM machines_billing_items WHERE billing_id = ? ORDER BY sr_no, id");
     $stmt->bind_param("i", $billId);
     $stmt->execute();
     $itemRows = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
@@ -35,14 +52,21 @@ if ($isEdit) {
 
 $f = $bill ?: [
     'billing_date' => date('Y-m-d'), 'lab_id' => '', 'customer_name' => '', 'customer_address' => '', 'contact_person' => '', 'designation' => '',
-    'telephone' => '', 'email' => '', 'discount' => '', 'payment_status' => 'unpaid', 'engineer_sign_text' => '',
+    'telephone' => '', 'email' => '', 'discount' => '', 'advance_paid' => '', 'payment_status' => 'unpaid', 'engineer_sign_text' => '',
 ];
 if ($isEdit && (float)$f['discount'] == 0) $f['discount'] = '';
+if ($isEdit && (float)($f['advance_paid'] ?? 0) == 0) $f['advance_paid'] = '';
+
+// Services Included: ticked presets + custom lines (old bills with NULL show all presets ticked)
+$svcList   = ($isEdit && $bill['services_included'] !== null) ? amb_parse_services($bill['services_included']) : AMB_PRESET_SERVICES;
+$svcPreset = array_values(array_intersect(AMB_PRESET_SERVICES, $svcList));
+$svcCustom = array_values(array_diff($svcList, AMB_PRESET_SERVICES));
 // amounts are whole taka only: show stored values (DECIMAL) without the ".00"
 $toInt = fn($v) => ($v === '' || $v === null) ? '' : (string)(int)round((float)$v);
 if ($isEdit) {
     $f['discount'] = $toInt($f['discount']);
-    foreach ($itemRows as &$ir) { $ir['unit_charge'] = $toInt($ir['unit_charge']); $ir['total_amount'] = $toInt($ir['total_amount']); }
+    $f['advance_paid'] = $toInt($f['advance_paid']);
+    foreach ($itemRows as &$ir) { $ir['quantity'] = (string)max(1, (int)$ir['quantity']); $ir['unit_charge'] = $toInt($ir['unit_charge']); $ir['total_amount'] = $toInt($ir['total_amount']); }
     unset($ir);
 }
 
@@ -66,7 +90,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
 
     foreach (['billing_date', 'lab_id', 'customer_name', 'customer_address', 'contact_person', 'designation', 'telephone', 'email', 'discount',
-              'payment_status', 'engineer_sign_text'] as $k) $f[$k] = $post($k);
+              'advance_paid', 'payment_status', 'engineer_sign_text'] as $k) $f[$k] = $post($k);
 
     if ($f['billing_date'] === '' || !$validDate($f['billing_date'])) $errors[] = "A valid bill date is required.";
     if ($f['customer_name'] === '') $errors[] = "Customer name is required.";
@@ -88,27 +112,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     }
     $f['lab_id'] = $labIn > 0 ? (string)$labIn : '';
 
-    // --- Services: typed manually (service text, unit charge, total amount) ---
+    // --- Services: typed manually (service text, quantity, unit charge, total amount) ---
     $itemRows = []; $clean = []; $subC = 0;
-    $svc = (array)($_POST['bi_service'] ?? []); $chg = (array)($_POST['bi_charge'] ?? []); $tot = (array)($_POST['bi_total'] ?? []);
+    $svc = (array)($_POST['bi_service'] ?? []); $qty = (array)($_POST['bi_qty'] ?? []);
+    $chg = (array)($_POST['bi_charge'] ?? []);  $tot = (array)($_POST['bi_total'] ?? []);
     $n = min(count($svc), 100);
     for ($i = 0; $i < $n; $i++) {
-        $row = ['service' => trim((string)($svc[$i] ?? '')), 'unit_charge' => trim((string)($chg[$i] ?? '')), 'total_amount' => trim((string)($tot[$i] ?? ''))];
-        if ($row['service'] === '' && $row['unit_charge'] === '' && $row['total_amount'] === '') continue;   // blank row
+        $row = ['service' => trim((string)($svc[$i] ?? '')), 'quantity' => trim((string)($qty[$i] ?? '')),
+                'unit_charge' => trim((string)($chg[$i] ?? '')), 'total_amount' => trim((string)($tot[$i] ?? ''))];
+        if ($row['service'] === '' && $row['unit_charge'] === '' && $row['total_amount'] === '') continue;   // blank row (a quantity alone doesn't count)
+        if ($row['quantity'] === '') $row['quantity'] = '1';
         $itemRows[] = $row;
         $ln = count($itemRows);
         if ($row['service'] === '') { $errors[] = "Service row $ln: enter the maintenance service."; continue; }
         if (mb_strlen($row['service']) > 255) { $errors[] = "Service row $ln: description is too long (max 255)."; continue; }
+        if (!preg_match('/^\d{1,5}$/', $row['quantity']) || (int)$row['quantity'] < 1) { $errors[] = "Service row $ln: quantity must be a whole number of at least 1."; continue; }
+        $q = (int)$row['quantity'];
         if ($row['unit_charge'] === '' && $row['total_amount'] === '') { $errors[] = "Service row $ln: enter the amount."; continue; }
         $c = $row['unit_charge'] === '' ? null : $toCents($row['unit_charge']);
         $t = $row['total_amount'] === '' ? null : $toCents($row['total_amount']);
         if (($row['unit_charge'] !== '' && $c === null) || ($row['total_amount'] !== '' && $t === null)) {
             $errors[] = "Service row $ln: amounts must be whole numbers (e.g. 1500), no decimals."; continue;
         }
-        if ($c === null) $c = $t;            // only one amount typed -> use it for both
-        if ($t === null) $t = $c;            // total left blank -> same as unit charge
+        if ($c === null) $c = (int)round($t / 100 / $q) * 100;   // only the total typed -> unit charge = total / quantity
+        if ($t === null) $t = $c * $q;                           // total left blank -> quantity x unit charge
+        if ($t > AMB_MAX_CENTS) { $errors[] = "Service row $ln: the amount is too large."; continue; }
         $subC += $t;
-        $clean[] = ['service' => $row['service'], 'charge' => $c, 'total' => $t];
+        $clean[] = ['service' => $row['service'], 'qty' => $q, 'charge' => $c, 'total' => $t];
     }
     if (count($itemRows) === 0) $errors[] = "Add at least one maintenance service.";
     if (count($itemRows) > AMB_MAX_ITEMS) $errors[] = "A maximum of " . AMB_MAX_ITEMS . " service rows fits on the one-page PDF.";
@@ -122,13 +152,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$errors && $discC > $subC) $errors[] = "Discount cannot be more than the total.";
     $grandC = $subC - $discC;
 
+    $advC = 0;
+    if ($f['advance_paid'] !== '') {
+        $advC = $toCents($f['advance_paid']);
+        if ($advC === null) { $errors[] = "Advance paid must be a whole number, no decimals."; $advC = 0; }
+    }
+    if (!$errors && $advC > $grandC) $errors[] = "Advance paid cannot be more than the grand total.";
+
+    // --- Services Included: ticked presets (in preset order) + custom lines; stored numbered "1. ...\n2. ..." ---
+    $ticked    = array_map('strval', (array)($_POST['svc_preset'] ?? []));
+    $svcPreset = array_values(array_filter(AMB_PRESET_SERVICES, fn($p) => in_array($p, $ticked, true)));
+    $svcCustom = [];
+    foreach ((array)($_POST['svc_custom'] ?? []) as $cl) {
+        $cl = trim(preg_replace('/\s+/', ' ', (string)$cl));
+        $cl = trim(preg_replace('/^\d+[.)]\s*/', '', $cl));     // drop a number typed in by hand; numbering is added below
+        if ($cl === '') continue;
+        if (mb_strlen($cl) > 150) $errors[] = "Services included: each line must be at most 150 characters.";
+        $svcCustom[] = $cl;
+    }
+    $svcAll    = array_values(array_unique(array_merge($svcPreset, $svcCustom)));
+    $svcCustom = array_values(array_diff($svcAll, $svcPreset));
+    if (count($svcAll) > AMB_MAX_SERVICES) $errors[] = "A maximum of " . AMB_MAX_SERVICES . " services included lines fits on the one-page PDF.";
+    $svcText = implode("\n", array_map(fn($s, $i) => ($i + 1) . '. ' . $s, $svcAll, array_keys($svcAll)));
+
     // --- Persist inside one transaction ---
     if (!$errors) {
         $nn = fn(string $v) => $v === '' ? null : $v;
         $cols = ['billing_date', 'lab_id', 'customer_name', 'customer_address', 'contact_person', 'designation', 'telephone', 'email',
-                 'subtotal', 'discount', 'grand_total', 'payment_status', 'engineer_sign_text'];
+                 'subtotal', 'discount', 'grand_total', 'advance_paid', 'payment_status', 'services_included', 'engineer_sign_text'];
         $vals = [$f['billing_date'], $nn($f['lab_id']), $f['customer_name'], $nn($f['customer_address']), $nn($f['contact_person']), $nn($f['designation']),
-                 $nn($f['telephone']), $nn($f['email']), $fmtC($subC), $fmtC($discC), $fmtC($grandC), $f['payment_status'],
+                 $nn($f['telephone']), $nn($f['email']), $fmtC($subC), $fmtC($discC), $fmtC($grandC), $fmtC($advC), $f['payment_status'], $svcText,
                  $nn($f['engineer_sign_text'])];
         try {
             $conn->begin_transaction();
@@ -151,11 +204,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $rid = (int)$conn->insert_id; $stmt->close();
             }
 
-            $stmt = $conn->prepare("INSERT INTO machines_billing_items (billing_id, sr_no, service, unit_charge, total_amount) VALUES (?,?,?,?,?)");
+            $stmt = $conn->prepare("INSERT INTO machines_billing_items (billing_id, sr_no, service, quantity, unit_charge, total_amount) VALUES (?,?,?,?,?,?)");
             foreach ($clean as $i => $it) {
                 $sr = $i + 1; $uc = $fmtC($it['charge']); $ta = $fmtC($it['total']);
-                $svcText = $it['service'];
-                $stmt->bind_param("iisss", $rid, $sr, $svcText, $uc, $ta);
+                $itemSvc = $it['service']; $q = $it['qty'];
+                $stmt->bind_param("iisiss", $rid, $sr, $itemSvc, $q, $uc, $ta);
                 $stmt->execute();
             }
             $stmt->close();
@@ -171,7 +224,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 
 // at least 3 service rows on screen
-while (count($itemRows) < 3) $itemRows[] = ['service' => '', 'unit_charge' => '', 'total_amount' => ''];
+while (count($itemRows) < 3) $itemRows[] = ['service' => '', 'quantity' => '1', 'unit_charge' => '', 'total_amount' => ''];
+if (!$svcCustom) $svcCustom = [''];       // always one empty "add your own" line on screen
 
 // ---------- Gold Testing Lab data for the Lab / Machine selects (embedded as JSON; no extra request) ----------
 $goldLabs = [];
@@ -226,12 +280,19 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
     .alert-err-title{font-size:.875rem;font-weight:700;color:var(--red);margin-bottom:6px;}
     .alert-err ul{margin:0;padding-left:16px;}.alert-err li{font-size:.82rem;color:var(--red);}
     /* service rows */
-    .bi-row{display:grid;grid-template-columns:44px 2.8fr 1.1fr 1.1fr 40px;gap:8px;align-items:center;margin-bottom:8px;}
+    .bi-row{display:grid;grid-template-columns:44px 2.6fr .7fr 1fr 1fr 40px;gap:8px;align-items:center;margin-bottom:8px;}
     .bi-head{font-size:.7rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--t4);}
     .bi-no{font-family:'DM Mono',monospace;font-weight:600;color:var(--t3);text-align:center;}
     .bi-mlbl{display:none;}
     .btn-rm{width:38px;height:38px;border:1.5px solid var(--red-b);background:var(--red-bg);color:var(--red);border-radius:var(--rs);}
     .btn-rm:hover{background:var(--red);color:#fff;}
+    /* services included */
+    .svc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin-bottom:14px;}
+    .svc-chk{display:flex;align-items:center;gap:9px;padding:9px 12px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;cursor:pointer;font-size:.88rem;margin:0;}
+    .svc-chk input{width:17px;height:17px;flex-shrink:0;cursor:pointer;}
+    .svc-chk:has(input:checked){background:var(--teal-bg);border-color:var(--teal);}
+    .sc-row{display:grid;grid-template-columns:44px 1fr 40px;gap:8px;align-items:center;margin-bottom:8px;}
+    .sc-no{font-family:'DM Mono',monospace;font-weight:600;color:var(--t3);text-align:center;}
     .totals{max-width:380px;margin-left:auto;margin-top:14px;border-top:1px solid var(--bsoft);padding-top:12px;}
     .tot-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px 0;}
     .tot-row .num{font-family:'DM Mono',monospace;font-weight:600;}
@@ -247,6 +308,7 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
       .bi-row{grid-template-columns:1fr 1fr;border:1.5px solid var(--border);border-radius:var(--rs);padding:10px;background:var(--surface-2);}
       .bi-row .bi-no{grid-column:1/2;text-align:left;}.bi-row .bi-rm{grid-column:2/3;justify-self:end;}
       .bi-row .bi-c{grid-column:1/3;}
+      .bi-row .bi-c.bi-half{grid-column:auto;}
       .bi-mlbl{display:block;font-size:.68rem;font-weight:700;text-transform:uppercase;color:var(--t4);margin-bottom:2px;}
       .action-bar{flex-direction:column-reverse;align-items:stretch;}.action-bar>*{justify-content:center;}
       .totals{max-width:none;}
@@ -319,14 +381,17 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
       <div class="sec">
         <div class="sec-head"><div class="sec-ico i-amber"><i class="fas fa-screwdriver-wrench"></i></div><div class="sec-title">Maintenance Bill</div><div class="sec-meta">Max <?= AMB_MAX_ITEMS ?> rows</div></div>
         <div class="sec-body">
-          <div class="bi-row bi-head bi-head-row"><div class="text-center">SI</div><div>Maintenance Service</div><div>Unit Charge</div><div>Total Amount</div><div></div></div>
+          <div class="bi-row bi-head bi-head-row"><div class="text-center">SI</div><div>Maintenance Service</div><div>Quantity</div><div>Unit Charge</div><div>Total Amount</div><div></div></div>
           <div id="biBody">
             <?php foreach ($itemRows as $r): ?>
             <div class="bi-row">
               <div class="bi-no">1</div>
               <div class="bi-c"><span class="bi-mlbl">Maintenance Service</span><input type="text" class="form-control" name="bi_service[]" maxlength="255" placeholder="Type the service" value="<?= h($r['service']) ?>"></div>
-              <div class="bi-c"><span class="bi-mlbl">Unit Charge</span><input type="number" class="form-control bi-charge" name="bi_charge[]" min="0" step="1" inputmode="numeric" value="<?= h($r['unit_charge']) ?>"></div>
-              <div class="bi-c"><span class="bi-mlbl">Total Amount</span><input type="number" class="form-control bi-total" name="bi_total[]" min="0" step="1" inputmode="numeric" value="<?= h($r['total_amount']) ?>" data-manual="<?= ($r['total_amount'] !== '' && $r['unit_charge'] !== '' && (float)$r['total_amount'] != (float)$r['unit_charge']) ? '1' : '0' ?>"></div>
+              <?php $rq = ($r['quantity'] ?? '') === '' ? '1' : $r['quantity'];
+                    $manual = $r['total_amount'] !== '' && $r['unit_charge'] !== '' && (float)$r['total_amount'] != (float)$r['unit_charge'] * max(1, (int)$rq); ?>
+              <div class="bi-c bi-half"><span class="bi-mlbl">Quantity</span><input type="text" autocomplete="off" class="form-control bi-qty" name="bi_qty[]" inputmode="numeric" value="<?= h($rq) ?>"></div>
+              <div class="bi-c bi-half"><span class="bi-mlbl">Unit Charge</span><input type="text" autocomplete="off" class="form-control bi-charge" name="bi_charge[]" inputmode="numeric" value="<?= h($r['unit_charge']) ?>"></div>
+              <div class="bi-c"><span class="bi-mlbl">Total Amount</span><input type="text" autocomplete="off" class="form-control bi-total" name="bi_total[]" inputmode="numeric" value="<?= h($r['total_amount']) ?>" data-manual="<?= $manual ? '1' : '0' ?>"></div>
               <div class="bi-rm"><button type="button" class="btn-rm" title="Remove row"><i class="fas fa-trash-can"></i></button></div>
             </div>
             <?php endforeach; ?>
@@ -336,8 +401,11 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
           <div class="totals">
             <div class="tot-row"><span>Total</span><span class="num" id="tSub">0</span></div>
             <div class="tot-row"><label for="discount" class="m-0">Discount</label>
-              <input type="number" class="form-control text-end" style="max-width:150px" id="discount" name="discount" min="0" step="1" inputmode="numeric" placeholder="0" value="<?= h($f['discount']) ?>"></div>
+              <input type="text" autocomplete="off" class="form-control text-end" style="max-width:150px" id="discount" name="discount" inputmode="numeric" placeholder="0" value="<?= h($f['discount']) ?>"></div>
             <div class="tot-row tot-grand"><span>Grand Total</span><span class="num" id="tGrand">0</span></div>
+            <div class="tot-row mt-1"><label for="advance_paid" class="m-0">Advance Paid</label>
+              <input type="text" autocomplete="off" class="form-control text-end" style="max-width:150px" id="advance_paid" name="advance_paid" inputmode="numeric" placeholder="0" value="<?= h($f['advance_paid']) ?>"></div>
+            <div class="tot-row"><span>Due</span><span class="num" id="tDue">0</span></div>
             <div class="tot-row mt-1"><label for="payment_status" class="m-0">Payment status</label>
               <select class="form-select" style="max-width:150px" id="payment_status" name="payment_status">
                 <option value="unpaid" <?= $f['payment_status'] === 'unpaid' ? 'selected' : '' ?>>Unpaid</option>
@@ -347,7 +415,31 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
         </div>
       </div>
 
-      <!-- 3. Note & engineer -->
+      <!-- 3. Services included (printed numbered under the bill) -->
+      <div class="sec">
+        <div class="sec-head"><div class="sec-ico i-green"><i class="fas fa-list-check"></i></div><div class="sec-title">Services Included</div><div class="sec-meta">Max <?= AMB_MAX_SERVICES ?> lines · printed numbered</div></div>
+        <div class="sec-body">
+          <div class="svc-grid">
+            <?php foreach (AMB_PRESET_SERVICES as $k => $ps): ?>
+            <label class="svc-chk" for="svcp<?= $k ?>"><input type="checkbox" class="form-check-input m-0" id="svcp<?= $k ?>" name="svc_preset[]" value="<?= h($ps) ?>" <?= in_array($ps, $svcPreset, true) ? 'checked' : '' ?>><span><?= h($ps) ?></span></label>
+            <?php endforeach; ?>
+          </div>
+          <label class="lbl">Add your own</label>
+          <div id="scBody">
+            <?php foreach ($svcCustom as $sc): ?>
+            <div class="sc-row">
+              <div class="sc-no">+</div>
+              <input type="text" class="form-control" name="svc_custom[]" maxlength="150" placeholder="Type a service included" value="<?= h($sc) ?>">
+              <button type="button" class="btn-rm sc-rm" title="Remove line"><i class="fas fa-trash-can"></i></button>
+            </div>
+            <?php endforeach; ?>
+          </div>
+          <button type="button" class="btn btn-outline-primary btn-sm fw-bold mt-1" id="addSvc"><i class="fas fa-plus"></i> Add Service</button>
+          <div class="form-text">Ticked services come first, then your own lines. Untick everything and leave the lines empty to hide this section on the PDF.</div>
+        </div>
+      </div>
+
+      <!-- 4. Note & engineer -->
       <div class="sec">
         <div class="sec-head"><div class="sec-ico i-teal"><i class="fas fa-comment-dots"></i></div><div class="sec-title">Engineer Sign Box</div></div>
         <div class="sec-body"><div class="row g-3">
@@ -383,7 +475,8 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
 <script>
 (function () {
   var MAX = <?= AMB_MAX_ITEMS ?>;
-  var body = document.getElementById('biBody'), addBtn = document.getElementById('addRow'), disc = document.getElementById('discount');
+  var body = document.getElementById('biBody'), addBtn = document.getElementById('addRow'), disc = document.getElementById('discount'),
+      adv = document.getElementById('advance_paid');
   function fmt(c) { return Math.round(c / 100).toLocaleString('en-US', { maximumFractionDigits: 0 }); }
 
   function calc() {
@@ -392,12 +485,20 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
       sub += Math.round((parseFloat(r.querySelector('.bi-total').value) || 0) * 100);
     });
     var d = Math.round((parseFloat(disc.value) || 0) * 100);
+    var grand = Math.max(sub - d, 0), a = Math.round((parseFloat(adv.value) || 0) * 100);
     document.getElementById('tSub').textContent = fmt(sub);
-    document.getElementById('tGrand').textContent = fmt(Math.max(sub - d, 0));
+    document.getElementById('tGrand').textContent = fmt(grand);
+    document.getElementById('tDue').textContent = fmt(Math.max(grand - a, 0));
   }
   function clearRow(row) {
     row.querySelectorAll('input').forEach(function (i) { i.value = ''; });
+    row.querySelector('.bi-qty').value = '1';
     row.querySelector('.bi-total').dataset.manual = '0';
+  }
+  function autoTotal(row) {
+    var tot = row.querySelector('.bi-total'); if (tot.dataset.manual === '1') return;
+    var c = row.querySelector('.bi-charge').value, q = parseInt(row.querySelector('.bi-qty').value, 10) || 1;
+    tot.value = c === '' ? '' : Math.round((parseFloat(c) || 0) * q);
   }
   function renumber() {
     var rows = body.querySelectorAll('.bi-row');
@@ -419,16 +520,46 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
     if (rows.length <= 1) { clearRow(row); calc(); return; }
     row.remove(); renumber();
   });
-  // Total Amount follows Unit Charge until it is typed over manually
+  // Total Amount = Quantity x Unit Charge until it is typed over manually
   body.addEventListener('input', function (e) {
     var row = e.target.closest('.bi-row'); if (!row) return;
     var tot = row.querySelector('.bi-total');
-    if (e.target.classList.contains('bi-charge') && tot.dataset.manual !== '1') tot.value = e.target.value;
     if (e.target === tot) tot.dataset.manual = tot.value === '' ? '0' : '1';
+    else if (e.target.classList.contains('bi-charge') || e.target.classList.contains('bi-qty')) autoTotal(row);
     calc();
   });
   disc.addEventListener('input', calc);
+  adv.addEventListener('input', calc);
   renumber();
+
+  // Services included: custom lines
+  var MAXS = <?= AMB_MAX_SERVICES ?>, scBody = document.getElementById('scBody'), addSvc = document.getElementById('addSvc');
+  function svcCount() {
+    var n = document.querySelectorAll('input[name="svc_preset[]"]:checked').length;
+    scBody.querySelectorAll('input').forEach(function (i) { if (i.value.trim()) n++; });
+    return n;
+  }
+  addSvc.addEventListener('click', function () {
+    if (svcCount() >= MAXS) { alert('A maximum of ' + MAXS + ' services included lines fits on the PDF.'); return; }
+    var rows = scBody.querySelectorAll('.sc-row'), c = rows[rows.length - 1].cloneNode(true);
+    c.querySelector('input').value = '';
+    scBody.appendChild(c); c.querySelector('input').focus();
+  });
+  scBody.addEventListener('click', function (e) {
+    var b = e.target.closest('.sc-rm'); if (!b) return;
+    var row = b.closest('.sc-row');
+    if (scBody.querySelectorAll('.sc-row').length <= 1) { row.querySelector('input').value = ''; return; }
+    row.remove();
+  });
+
+  // Amount / quantity boxes are plain text (no spinner, mouse wheel can't change them): keep digits only.
+  // Runs in the capture phase, so totals are calculated from the cleaned value.
+  document.getElementById('billForm').addEventListener('input', function (e) {
+    var el = e.target;
+    if (!el.matches('.bi-qty, .bi-charge, .bi-total, #discount, #advance_paid')) return;
+    var clean = el.value.replace(/[^\d]/g, '');
+    if (clean !== el.value) el.value = clean;
+  }, true);
 
   // client-side validation (server re-validates everything)
   document.getElementById('billForm').addEventListener('submit', function (e) {
@@ -440,6 +571,10 @@ $pageTitle = $isEdit ? 'Edit Bill AMB-' . str_pad((string)$billId, 5, '0', STR_P
       if (s || c || t) { filled++; if (!s) msgs.push('Enter the service name in row ' + filled + '.'); if (!c && !t) msgs.push('Enter the amount in row ' + filled + '.'); }
     });
     if (!filled) msgs.push('Add at least one maintenance service.');
+    body.querySelectorAll('.bi-qty').forEach(function (q, i) { if (q.value !== '' && !(parseInt(q.value, 10) >= 1)) msgs.push('Quantity must be at least 1 in row ' + (i + 1) + '.'); });
+    var g = parseInt(document.getElementById('tGrand').textContent.replace(/,/g, ''), 10) || 0;
+    if ((parseFloat(adv.value) || 0) > g) msgs.push('Advance paid cannot be more than the grand total.');
+    if (svcCount() > MAXS) msgs.push('A maximum of ' + MAXS + ' services included lines fits on the PDF.');
     var em = document.getElementById('email'); if (em.value && !em.checkValidity()) msgs.push('Email address is not valid.');
     if (msgs.length) { e.preventDefault(); alert(msgs.join('\n')); }
   });

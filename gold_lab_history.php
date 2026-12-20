@@ -147,7 +147,7 @@ foreach ($fetch("SELECT * FROM machines_report WHERE id IN ({IN})", $repIds) as 
 foreach ($fetch("SELECT report_id, action_text FROM machines_report_action WHERE report_id IN ({IN}) ORDER BY report_id, sort_order, id", $repIds) as $x) $actionsBy[(int)$x['report_id']][] = $x['action_text'];
 foreach ($fetch("SELECT report_id, part_code, part_description, quantity, billing_instructions FROM machines_report_spareparts WHERE report_id IN ({IN}) ORDER BY report_id, sr_no, id", $repIds) as $x) $partsBy[(int)$x['report_id']][] = $x;
 foreach ($fetch("SELECT * FROM machines_billing WHERE id IN ({IN})", $billIds) as $x) $bills[(int)$x['id']] = $x;
-foreach ($fetch("SELECT billing_id, sr_no, service, unit_charge, total_amount FROM machines_billing_items WHERE billing_id IN ({IN}) ORDER BY billing_id, sr_no, id", $billIds) as $x) $itemsBy[(int)$x['billing_id']][] = $x;
+foreach ($fetch("SELECT billing_id, sr_no, service, quantity, unit_charge, total_amount FROM machines_billing_items WHERE billing_id IN ({IN}) ORDER BY billing_id, sr_no, id", $billIds) as $x) $itemsBy[(int)$x['billing_id']][] = $x;
 
 $filters = ['id' => $labId ?: '', 'lab' => $fLab, 'type' => $type, 'from' => $dateFrom, 'to' => $dateTo, 'machine' => $machine ?: '', 'ref' => $ref, 'order' => $orderKey === 'asc' ? 'asc' : ''];
 $qs = function (array $o = []) use ($filters) {
@@ -211,7 +211,16 @@ $renderReport = function (array $report, array $actions, array $parts) use ($dd)
 
 // ---------- A4 page: maintenance bill (same layout as machines_billing_pdf.php) ----------
 $renderBill = function (array $report, array $items) use ($bank, $fixedNote, $fixedServices) {
-    $minRows = 2; ?>
+    $minRows = 2;
+    // Services Included: stored numbered ("1. ...\n2. ..."); NULL = old bill -> default list
+    $services = [];
+    if (($report['services_included'] ?? null) === null) $services = $fixedServices;
+    else foreach (preg_split('/\R/', $report['services_included']) as $ln) {
+        $ln = trim(preg_replace('/^\s*\d+[.)]\s*/', '', $ln));
+        if ($ln !== '') $services[] = $ln;
+    }
+    $advance = (float)($report['advance_paid'] ?? 0);
+    $due     = max((float)$report['grand_total'] - $advance, 0); ?>
 <div class="sheet bil">
   <img class="wm" src="rajaiswari-wotbg.png" alt="" onerror="this.remove()">
   <div class="frame g">
@@ -224,22 +233,29 @@ $renderBill = function (array $report, array $items) use ($bank, $fixedNote, $fi
   </div>
 
   <div class="frame g">
-    <table class="t bill"><colgroup><col style="width:12%"><col style="width:50%"><col style="width:19%"><col style="width:19%"></colgroup>
-      <tr><th colspan="4" class="ttl">MAINTENANCE BILL</th></tr>
-      <tr class="hd"><th class="ctr">SI</th><th class="ctr">MAINTENANCE SERVICE</th><th class="ctr">Unit Charge</th><th class="ctr">Total Amount</th></tr>
+    <table class="t bill"><colgroup><col style="width:8%"><col style="width:44%"><col style="width:12%"><col style="width:18%"><col style="width:18%"></colgroup>
+      <tr><th colspan="5" class="ttl">MAINTENANCE BILL</th></tr>
+      <tr class="hd"><th class="ctr">SI</th><th class="ctr">MAINTENANCE SERVICE</th><th class="ctr">Quantity</th><th class="ctr">Unit Charge</th><th class="ctr">Total Amount</th></tr>
       <?php for ($i = 0, $n = max($minRows, count($items)); $i < $n; $i++): $it = $items[$i] ?? null; ?>
       <tr class="it"><td class="ctr"><?= $it ? $i + 1 : '&nbsp;' ?></td>
         <td class="v"><?= $it ? h($it['service']) : '' ?></td>
+        <td class="ctr"><?= $it ? (int)$it['quantity'] : '' ?></td>
         <td class="num"><?= $it ? h(amb_money($it['unit_charge'])) : '' ?></td>
         <td class="num"><?= $it ? h(amb_money($it['total_amount'])) : '' ?></td></tr>
       <?php endfor; ?>
-      <tr class="sum"><td>&nbsp;</td><td></td><td class="num">Total:</td><td class="num"><?= h(amb_money($report['subtotal'])) ?></td></tr>
-      <tr class="sum"><td>&nbsp;</td><td></td><td class="num">Discount:</td><td class="num"><?= h(amb_money($report['discount'])) ?></td></tr>
-      <tr class="sum"><td>&nbsp;</td><td></td><td class="num"><b>Grand Total:</b></td><td class="num"><?= h(amb_money($report['grand_total'])) ?></td></tr>
-      <tr><td colspan="4" class="words">In Word: <?= h(amb_in_words($report['grand_total'])) ?><?= $report['payment_status'] === 'paid' ? ' &nbsp;&nbsp; Paid' : '' ?></td></tr>
-      <tr><td colspan="4" class="svc serif"><b>Services Included:</b>
-        <ol class="svc-list"><?php foreach ($fixedServices as $s): ?><li><?= h($s) ?></li><?php endforeach; ?></ol></td></tr>
-      <tr><td colspan="4" class="note serif"><?= nl2br(h($fixedNote)) ?></td></tr>
+      <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num">Total:</td><td class="num"><?= h(amb_money($report['subtotal'])) ?></td></tr>
+      <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num">Discount:</td><td class="num"><?= h(amb_money($report['discount'])) ?></td></tr>
+      <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num"><b>Grand Total:</b></td><td class="num"><?= h(amb_money($report['grand_total'])) ?></td></tr>
+      <?php if ($advance > 0): ?>
+      <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num">Advance Paid:</td><td class="num"><?= h(amb_money($advance)) ?></td></tr>
+      <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num"><b>Due:</b></td><td class="num"><?= h(amb_money($due)) ?></td></tr>
+      <?php endif; ?>
+      <tr><td colspan="5" class="words">In Word: <?= h(amb_in_words($report['grand_total'])) ?><?= $report['payment_status'] === 'paid' ? ' &nbsp;&nbsp; Paid' : '' ?></td></tr>
+      <?php if ($services): ?>
+      <tr><td colspan="5" class="svc serif"><b>Services Included:</b>
+        <ol class="svc-list"><?php foreach ($services as $s): ?><li><?= h($s) ?></li><?php endforeach; ?></ol></td></tr>
+      <?php endif; ?>
+      <tr><td colspan="5" class="note serif"><?= nl2br(h($fixedNote)) ?></td></tr>
     </table>
   </div>
 

@@ -18,8 +18,8 @@ $bank = [
 // ---------- Fixed note (printed on every bill; not stored in the database) ----------
 $fixedNote = "Note: Out of these services if any physical service that will be extra charges.\nIf you have any question concerning this Proposal, Please tell us.";
 
-// ---------- Fixed service terms (printed under the bill on every bill) ----------
-$fixedServices = [
+// ---------- Default "Services Included" (only for old bills saved before the services_included column existed) ----------
+$defaultServices = [
     'Yearly two physical services',
     'Yearly one Calibration',
     'All time online service',
@@ -63,10 +63,20 @@ if (!$report) {
     exit;
 }
 
-$stmt = $conn->prepare("SELECT sr_no, service, unit_charge, total_amount FROM machines_billing_items WHERE billing_id = ? ORDER BY sr_no, id");
+$stmt = $conn->prepare("SELECT sr_no, service, quantity, unit_charge, total_amount FROM machines_billing_items WHERE billing_id = ? ORDER BY sr_no, id");
 $stmt->bind_param("i", $id); $stmt->execute();
 $items = $stmt->get_result()->fetch_all(MYSQLI_ASSOC);
 $stmt->close();
+
+// Services Included: stored numbered ("1. ...\n2. ..."); printed as a numbered list
+$services = [];
+if ($report['services_included'] === null) $services = $defaultServices;
+else foreach (preg_split('/\R/', $report['services_included']) as $ln) {
+    $ln = trim(preg_replace('/^\s*\d+[.)]\s*/', '', $ln));
+    if ($ln !== '') $services[] = $ln;
+}
+$advance = (float)$report['advance_paid'];
+$due     = max((float)$report['grand_total'] - $advance, 0);
 $minRows = 2;                                   // keep the schedule table looking like the form even when short
 
 $title    = 'MAINTENANCE BILL';
@@ -196,22 +206,29 @@ $flash = ($_GET['saved'] ?? '') === 'created' ? 'Bill created successfully.' : (
           </div>
 
           <div class="frame g">
-            <table class="t bill"><colgroup><col style="width:12%"><col style="width:50%"><col style="width:19%"><col style="width:19%"></colgroup>
-              <tr><th colspan="4" class="ttl">MAINTENANCE BILL</th></tr>
-              <tr class="hd"><th class="ctr">SI</th><th class="ctr">MAINTENANCE SERVICE</th><th class="ctr">Unit Charge</th><th class="ctr">Total Amount</th></tr>
+            <table class="t bill"><colgroup><col style="width:8%"><col style="width:44%"><col style="width:12%"><col style="width:18%"><col style="width:18%"></colgroup>
+              <tr><th colspan="5" class="ttl">MAINTENANCE BILL</th></tr>
+              <tr class="hd"><th class="ctr">SI</th><th class="ctr">MAINTENANCE SERVICE</th><th class="ctr">Quantity</th><th class="ctr">Unit Charge</th><th class="ctr">Total Amount</th></tr>
               <?php for ($i = 0, $n = max($minRows, count($items)); $i < $n; $i++): $it = $items[$i] ?? null; ?>
               <tr class="it"><td class="ctr"><?= $it ? $i + 1 : '&nbsp;' ?></td>
                 <td class="v"><?= $it ? h($it['service']) : '' ?></td>
+                <td class="ctr"><?= $it ? (int)$it['quantity'] : '' ?></td>
                 <td class="num"><?= $it ? h(amb_money($it['unit_charge'])) : '' ?></td>
                 <td class="num"><?= $it ? h(amb_money($it['total_amount'])) : '' ?></td></tr>
               <?php endfor; ?>
-              <tr class="sum"><td>&nbsp;</td><td></td><td class="num">Total:</td><td class="num"><?= h(amb_money($report['subtotal'])) ?></td></tr>
-              <tr class="sum"><td>&nbsp;</td><td></td><td class="num">Discount:</td><td class="num"><?= h(amb_money($report['discount'])) ?></td></tr>
-              <tr class="sum"><td>&nbsp;</td><td></td><td class="num"><b>Grand Total:</b></td><td class="num"><?= h(amb_money($report['grand_total'])) ?></td></tr>
-              <tr><td colspan="4" class="words">In Word: <?= h(amb_in_words($report['grand_total'])) ?><?= $report['payment_status'] === 'paid' ? ' &nbsp;&nbsp; Paid' : '' ?></td></tr>
-              <tr><td colspan="4" class="svc serif"><b>Services Included:</b>
-                <ol class="svc-list"><?php foreach ($fixedServices as $s): ?><li><?= h($s) ?></li><?php endforeach; ?></ol></td></tr>
-              <tr><td colspan="4" class="note serif"><?= nl2br(h($fixedNote)) ?></td></tr>
+              <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num">Total:</td><td class="num"><?= h(amb_money($report['subtotal'])) ?></td></tr>
+              <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num">Discount:</td><td class="num"><?= h(amb_money($report['discount'])) ?></td></tr>
+              <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num"><b>Grand Total:</b></td><td class="num"><?= h(amb_money($report['grand_total'])) ?></td></tr>
+              <?php if ($advance > 0): ?>
+              <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num">Advance Paid:</td><td class="num"><?= h(amb_money($advance)) ?></td></tr>
+              <tr class="sum"><td>&nbsp;</td><td colspan="2"></td><td class="num"><b>Due:</b></td><td class="num"><?= h(amb_money($due)) ?></td></tr>
+              <?php endif; ?>
+              <tr><td colspan="5" class="words">In Word: <?= h(amb_in_words($report['grand_total'])) ?><?= $report['payment_status'] === 'paid' ? ' &nbsp;&nbsp; Paid' : '' ?></td></tr>
+              <?php if ($services): ?>
+              <tr><td colspan="5" class="svc serif"><b>Services Included:</b>
+                <ol class="svc-list"><?php foreach ($services as $s): ?><li><?= h($s) ?></li><?php endforeach; ?></ol></td></tr>
+              <?php endif; ?>
+              <tr><td colspan="5" class="note serif"><?= nl2br(h($fixedNote)) ?></td></tr>
             </table>
           </div>
 
