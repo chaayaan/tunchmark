@@ -915,12 +915,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             <thead>
               <tr>
                 <th style="width:34px;">#</th>
-                <th style="width:170px;">Item</th>
-                <th style="width:175px;">Service</th>
+                <th style="width:155px;">Item</th>
+                <th style="width:160px;">Service</th>
                 <th style="width:100px;">Weight (g)</th>
                 <th style="width:130px;">Weight (Vori)</th>
                 <th style="width:100px;">Gold Karat</th>
-                <th style="width:70px;">Qty</th>
+                <th style="width:100px;">Qty</th>
                 <th style="width:115px;">Unit Price</th>
                 <th style="width:36px;"></th>
               </tr>
