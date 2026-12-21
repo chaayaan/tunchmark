@@ -291,6 +291,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
       box-shadow: var(--sh);
       overflow: hidden;
     }
+    .sec + .sec { margin-top: 14px; }
 
     .sec-head {
       display: flex; align-items: center; gap: 9px;
