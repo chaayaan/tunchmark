@@ -8,6 +8,7 @@ require 'mydb.php';
 // ══════════════════════════════════════════════════════════════════════════
 if (!defined('HUID_CHARSET')) define('HUID_CHARSET', '23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz');
 if (!defined('HUID_LENGTH'))  define('HUID_LENGTH', 6);
+if (!defined('HALLMARK_MAX_PHOTOS')) define('HALLMARK_MAX_PHOTOS', 3);
 
 if (!function_exists('numberToHuid')) {
     function numberToHuid($number, $charset = HUID_CHARSET, $length = HUID_LENGTH) {
@@ -157,33 +158,31 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') !== 'gener
     };
 
     if ($isHallmark) {
-        // Handle "remove" checkbox
-        if (!empty($_POST['remove_photo_hallmark'])) {
-            $deleteExistingSlot('hallmark', 1);
-        }
-        // Handle new upload
-        if (isset($_FILES['photo']) && $_FILES['photo']['error'] !== UPLOAD_ERR_NO_FILE) {
-            $file = $_FILES['photo'];
-            if ($file['error'] !== UPLOAD_ERR_OK)       { $upload_error = "Upload error."; }
-            elseif ($file['size'] > $max_size)           { $upload_error = "Photo is too large. Please re-select or re-capture the photo so it can be compressed again."; }
-            else {
-                $finfo = new finfo(FILEINFO_MIME_TYPE);
-                $mime  = $finfo->file($file['tmp_name']);
-                if (!in_array($mime, $allowed_types))    { $upload_error = "Only JPG/PNG/WEBP allowed."; }
-                else {
-                    $ext_map = ['image/jpeg'=>'jpg','image/jpg'=>'jpg','image/png'=>'png','image/webp'=>'webp'];
-                    $ext  = $ext_map[$mime] ?? 'jpg';
-                    $dir  = __DIR__ . '/uploads/hallmark_reports/';
-                    if (!is_dir($dir)) mkdir($dir, 0755, true);
-                    $filename = "hallmark_{$report_id}.{$ext}";
-                    $dest     = $dir . $filename;
-                    $relPath  = "uploads/hallmark_reports/{$filename}";
-                    // Delete old file first
-                    $deleteExistingSlot('hallmark', 1);
-                    if (!move_uploaded_file($file['tmp_name'], $dest)) { $upload_error = "Could not save photo."; }
-                    else $photo_paths[1] = ['path' => $relPath, 'type' => 'hallmark', 'num' => 1];
-                }
+        for ($n = 1; $n <= HALLMARK_MAX_PHOTOS; $n++) {
+            // Handle "remove" checkbox
+            if (!empty($_POST['remove_photo_hallmark_' . $n])) {
+                $deleteExistingSlot('hallmark', $n);
             }
+            // Handle new upload
+            $key = 'photo_h_' . $n;
+            if (!isset($_FILES[$key]) || $_FILES[$key]['error'] === UPLOAD_ERR_NO_FILE) continue;
+            $file = $_FILES[$key];
+            if ($file['error'] !== UPLOAD_ERR_OK)       { $upload_error = "Upload error on photo $n."; break; }
+            if ($file['size'] > $max_size)              { $upload_error = "Photo $n is too large. Please re-select or re-capture the photo so it can be compressed again."; break; }
+            $finfo = new finfo(FILEINFO_MIME_TYPE);
+            $mime  = $finfo->file($file['tmp_name']);
+            if (!in_array($mime, $allowed_types))       { $upload_error = "Photo $n: only JPG/PNG/WEBP allowed."; break; }
+            $ext_map = ['image/jpeg'=>'jpg','image/jpg'=>'jpg','image/png'=>'png','image/webp'=>'webp'];
+            $ext  = $ext_map[$mime] ?? 'jpg';
+            $dir  = __DIR__ . '/uploads/hallmark_reports/';
+            if (!is_dir($dir)) mkdir($dir, 0755, true);
+            $filename = "hallmark_{$report_id}_{$n}.{$ext}";
+            $dest     = $dir . $filename;
+            $relPath  = "uploads/hallmark_reports/{$filename}";
+            // Delete old file first
+            $deleteExistingSlot('hallmark', $n);
+            if (!move_uploaded_file($file['tmp_name'], $dest)) { $upload_error = "Could not save photo $n."; break; }
+            $photo_paths[] = ['path' => $relPath, 'type' => 'hallmark', 'num' => $n];
         }
     } else {
         for ($n = 1; $n <= 2; $n++) {
@@ -386,6 +385,9 @@ require_once 'navbar.php';
 
         /* ── Drag & Drop zones (NEW — replaces .new-file-wrap + .photo-preview) ── */
         .dz-wrap{display:flex;flex-direction:column;gap:6px;}
+        .hm-photo-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;}
+        .hm-photo-grid .photo-slot{min-width:0;}
+        @media(max-width:700px){.hm-photo-grid{grid-template-columns:1fr;}}
         .drop-zone{
             position:relative;display:flex;flex-direction:column;
             align-items:center;justify-content:center;gap:6px;
@@ -636,61 +638,65 @@ require_once 'navbar.php';
                        value="<?= htmlspecialchars($report['hallmark'] ?? '') ?>" placeholder="e.g. 21K RJ">
             </div>
 
-            <!-- Photo slot (hallmark: 1 photo) -->
+            <!-- Photo slots (hallmark: up to 3 photos) -->
             <div>
-                <label class="lbl">Sample Photo
+                <label class="lbl">Sample Photos
                     <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--t4);">
-                        Optional · auto-compressed to ~30-40 KB
+                        Optional · up to <?= HALLMARK_MAX_PHOTOS ?> · auto-compressed to ~30-40 KB
                     </span>
                 </label>
-                <?php $hImg = $existingImages['hallmark'][1] ?? null; ?>
-                <div class="photo-slot" style="max-width:320px;">
+                <?php
+                    // Existing hallmark images keyed by img_number, so slot n always maps to img_number n
+                    $hImgsByNum = $existingImages['hallmark'] ?? [];
+                ?>
+                <div class="hm-photo-grid">
+                <?php for ($n = 1; $n <= HALLMARK_MAX_PHOTOS; $n++): $hImg = $hImgsByNum[$n] ?? null; ?>
+                <div class="photo-slot">
                     <?php if ($hImg): ?>
-                    <!-- Existing image — unchanged -->
-                    <div class="existing-img-wrap" id="hallmark_img_wrap">
-                        <img src="<?= htmlspecialchars($hImg) ?>" alt="Existing photo">
+                    <div class="existing-img-wrap" id="hallmark_img_wrap_<?= $n ?>">
+                        <img src="<?= htmlspecialchars($hImg) ?>" alt="Existing photo <?= $n ?>">
                     </div>
                     <div style="display:flex;align-items:center;gap:8px;">
-                        <input type="hidden" name="remove_photo_hallmark" id="remove_hallmark_input" value="">
-                        <button type="button" id="remove_hallmark_btn"
+                        <input type="hidden" name="remove_photo_hallmark_<?= $n ?>" id="remove_hallmark_input_<?= $n ?>" value="">
+                        <button type="button" id="remove_hallmark_btn_<?= $n ?>"
                                 class="img-remove-btn remove"
-                                onclick="toggleRemove('hallmark')">
-                            <i class="fas fa-trash-can" style="font-size:.65rem;"></i> Remove existing
+                                onclick="toggleRemove('hallmark_<?= $n ?>')">
+                            <i class="fas fa-trash-can" style="font-size:.65rem;"></i> Remove
                         </button>
-                        <span style="font-size:.75rem;color:var(--t4);">or upload a new one below</span>
                     </div>
                     <?php endif; ?>
-                    <!-- CHANGED: drag & drop zone with auto-compress + webcam capture (mirrors create_hallmark_report.php) -->
                     <div class="dz-wrap">
-                        <div class="drop-zone dz-cyan" id="dz_photo_h"
-                             onclick="document.getElementById('photo').click()"
+                        <div class="drop-zone dz-cyan" id="dz_photo_h_<?= $n ?>"
+                             onclick="document.getElementById('photo_h_<?= $n ?>').click()"
                              ondragenter="dzEnter(event,this)"
                              ondragover="dzOver(event)"
                              ondragleave="dzLeave(event,this)"
-                             ondrop="dzDrop(event,this,'photo','photo_preview_h','hallmark')">
+                             ondrop="dzDrop(event,this,'photo_h_<?= $n ?>','photo_preview_h_<?= $n ?>','hallmark_<?= $n ?>')">
                             <div class="dz-placeholder">
                                 <i class="fas fa-cloud-arrow-up"></i>
-                                <span>Drag &amp; drop or click</span>
-                                <small>JPG · PNG · WEBP · any size, auto-compressed</small>
+                                <span><?= $hImg ? 'Replace' : 'Add' ?> photo <?= $n ?></span>
+                                <small>Drag &amp; drop or click</small>
                             </div>
                             <div class="dz-compressing-overlay">
                                 <i class="fas fa-spinner fa-spin"></i>
                                 <span>Compressing...</span>
                             </div>
-                            <img id="photo_preview_h" class="dz-preview" alt="New photo preview">
+                            <img id="photo_preview_h_<?= $n ?>" class="dz-preview" alt="New photo <?= $n ?> preview">
                             <button type="button" class="dz-clear"
-                                    onclick="dzClear(event,'dz_photo_h','photo','photo_preview_h')"
+                                    onclick="dzClear(event,'dz_photo_h_<?= $n ?>','photo_h_<?= $n ?>','photo_preview_h_<?= $n ?>')"
                                     title="Remove">
                                 <i class="fas fa-times"></i>
                             </button>
                         </div>
-                        <input type="file" name="photo" id="photo" class="dz-input"
+                        <input type="file" name="photo_h_<?= $n ?>" id="photo_h_<?= $n ?>" class="dz-input"
                                accept=".jpg,.jpeg,.png,.webp" capture="environment"
-                               onchange="dzFromInput(this,'dz_photo_h','photo_preview_h','hallmark')">
-                        <button type="button" class="btn-webcam webcam-cyan" onclick="openCamera('photo','dz_photo_h','photo_preview_h','hallmark')">
-                            <i class="fas fa-camera"></i> Use Webcam Instead
+                               onchange="dzFromInput(this,'dz_photo_h_<?= $n ?>','photo_preview_h_<?= $n ?>','hallmark_<?= $n ?>')">
+                        <button type="button" class="btn-webcam webcam-cyan" onclick="openCamera('photo_h_<?= $n ?>','dz_photo_h_<?= $n ?>','photo_preview_h_<?= $n ?>','hallmark_<?= $n ?>')">
+                            <i class="fas fa-camera"></i> Use Webcam
                         </button>
                     </div>
+                </div>
+                <?php endfor; ?>
                 </div>
             </div>
 
@@ -1081,28 +1087,27 @@ function markForRemoval(slotKey, mark) {
             btn.innerHTML = '<i class="fas fa-rotate-left" style="font-size:.65rem;"></i> Undo remove';
         } else {
             btn.className = 'img-remove-btn remove';
-            btn.innerHTML = '<i class="fas fa-trash-can" style="font-size:.65rem;"></i> Remove' + (slotKey === 'hallmark' ? ' existing' : '');
+            btn.innerHTML = '<i class="fas fa-trash-can" style="font-size:.65rem;"></i> Remove';
         }
     }
 }
 
+// slotKey is 'hallmark_<n>' or 'tunch_<n>'
+function slotParts(slotKey) {
+    const m = /^(hallmark|tunch)_(\d+)$/.exec(slotKey || '');
+    return m ? { type: m[1], n: m[2] } : null;
+}
 function getRemoveInput(slotKey) {
-    if (slotKey === 'hallmark')  return document.getElementById('remove_hallmark_input');
-    if (slotKey === 'tunch_1')   return document.getElementById('remove_input_1');
-    if (slotKey === 'tunch_2')   return document.getElementById('remove_input_2');
-    return null;
+    const p = slotParts(slotKey); if (!p) return null;
+    return document.getElementById(p.type === 'hallmark' ? 'remove_hallmark_input_' + p.n : 'remove_input_' + p.n);
 }
 function getImgWrap(slotKey) {
-    if (slotKey === 'hallmark')  return document.getElementById('hallmark_img_wrap');
-    if (slotKey === 'tunch_1')   return document.getElementById('tunch_img_wrap_1');
-    if (slotKey === 'tunch_2')   return document.getElementById('tunch_img_wrap_2');
-    return null;
+    const p = slotParts(slotKey); if (!p) return null;
+    return document.getElementById(p.type === 'hallmark' ? 'hallmark_img_wrap_' + p.n : 'tunch_img_wrap_' + p.n);
 }
 function getRemoveBtn(slotKey) {
-    if (slotKey === 'hallmark')  return document.getElementById('remove_hallmark_btn');
-    if (slotKey === 'tunch_1')   return document.getElementById('remove_btn_1');
-    if (slotKey === 'tunch_2')   return document.getElementById('remove_btn_2');
-    return null;
+    const p = slotParts(slotKey); if (!p) return null;
+    return document.getElementById(p.type === 'hallmark' ? 'remove_hallmark_btn_' + p.n : 'remove_btn_' + p.n);
 }
 
 // ── Drag & Drop Photo Upload + Compression Pipeline (mirrors create_tunch_report.php / create_hallmark_report.php) ──
