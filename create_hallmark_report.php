@@ -86,6 +86,9 @@ $report_created = false;
 $report_id      = null;
 $report_data    = null;
 $upload_error   = null;
+$report_images  = [];
+
+if (!defined('HALLMARK_MAX_PHOTOS')) define('HALLMARK_MAX_PHOTOS', 3);
 
 $itemsResult = mysqli_query($conn, "SELECT id, name FROM items WHERE is_active = 1 ORDER BY name ASC");
 if ($itemsResult) while ($row = mysqli_fetch_assoc($itemsResult)) $items[] = $row;
@@ -133,26 +136,27 @@ if (isset($_POST['submit_report']) && !isset($_GET['report_id'])) {
     $quantity         = intval($_POST['quantity']);
     $hallmark         = trim($_POST['hallmark']);
 
-    // ── Validate image ─────────────────────────────────────────────────────
+    // ── Validate images (up to HALLMARK_MAX_PHOTOS, each optional) ─────────
     $allowed_types = ['image/jpeg','image/jpg','image/png','image/webp'];
-    $max_size      = 300 * 1024; // 300 KB — original image is stored as-is, no compression
-    $photo_info    = null;
+    $max_size      = 300 * 1024; // 300 KB per photo — original image is stored as-is, no compression
+    $photo_infos   = [];
 
-    if (isset($_FILES['photo']) && $_FILES['photo']['error'] !== UPLOAD_ERR_NO_FILE) {
-        $file = $_FILES['photo'];
+    for ($n = 1; $n <= HALLMARK_MAX_PHOTOS; $n++) {
+        $key = 'photo_' . $n;
+        if (!isset($_FILES[$key]) || $_FILES[$key]['error'] === UPLOAD_ERR_NO_FILE) continue;
+        $file = $_FILES[$key];
         if ($file['error'] !== UPLOAD_ERR_OK) {
-            $upload_error = "Photo upload error (code {$file['error']}).";
-        } elseif ($file['size'] > $max_size) {
-            $upload_error = "Photo file is too large. Maximum allowed size is 300 KB.";
-        } else {
-            $finfo = new finfo(FILEINFO_MIME_TYPE);
-            $mime  = $finfo->file($file['tmp_name']);
-            if (!in_array($mime, $allowed_types, true)) {
-                $upload_error = "Photo must be JPG, PNG, or WEBP.";
-            } else {
-                $photo_info = ['tmp' => $file['tmp_name'], 'mime' => $mime];
-            }
+            $upload_error = "Photo {$n} upload error (code {$file['error']})."; break;
         }
+        if ($file['size'] > $max_size) {
+            $upload_error = "Photo {$n} is too large. Maximum allowed size is 300 KB."; break;
+        }
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mime  = $finfo->file($file['tmp_name']);
+        if (!in_array($mime, $allowed_types, true)) {
+            $upload_error = "Photo {$n} must be JPG, PNG, or WEBP."; break;
+        }
+        $photo_infos[] = ['tmp' => $file['tmp_name'], 'mime' => $mime];
     }
 
     // ── Create report + HUID (atomic) ──────────────────────────────────────
@@ -193,23 +197,29 @@ if (isset($_POST['submit_report']) && !isset($_GET['report_id'])) {
         while ($row = mysqli_fetch_assoc($result)) $bill_items[] = $row;
         mysqli_stmt_close($stmt);
     } else {
-        // ── Save image (report already safely created with its HUID) ───────
-        if ($photo_info !== null) {
+        // ── Save images (report already safely created with its HUID) ──────
+        // Numbered 1..N in the order they were filled, so empty slots in the form leave no gaps.
+        if (!empty($photo_infos)) {
             $upload_dir = __DIR__ . '/uploads/hallmark_reports/';
             if (!is_dir($upload_dir)) mkdir($upload_dir, 0755, true);
+            $ext_map = ['image/jpeg'=>'jpg','image/jpg'=>'jpg','image/png'=>'png','image/webp'=>'webp'];
 
-            $ext_map  = ['image/jpeg'=>'jpg','image/jpg'=>'jpg','image/png'=>'png','image/webp'=>'webp'];
-            $ext      = $ext_map[$photo_info['mime']] ?? 'jpg';
-            $filename = "hallmark_{$report_id}.{$ext}";
-            $dest     = $upload_dir . $filename;
-            $rel_path = "uploads/hallmark_reports/{$filename}";
+            $img_number = 0;
+            foreach ($photo_infos as $pi) {
+                $img_number++;
+                $ext      = $ext_map[$pi['mime']] ?? 'jpg';
+                $filename = "hallmark_{$report_id}_{$img_number}.{$ext}";
+                $rel_path = "uploads/hallmark_reports/{$filename}";
 
-            if (move_uploaded_file($photo_info['tmp'], $dest)) {
-                $imgStmt = mysqli_prepare($conn,
-                    "INSERT INTO report_images (report_id, img_type, img_number, img_path) VALUES (?, 'hallmark', 1, ?)");
-                mysqli_stmt_bind_param($imgStmt, 'is', $report_id, $rel_path);
-                mysqli_stmt_execute($imgStmt);
-                mysqli_stmt_close($imgStmt);
+                if (move_uploaded_file($pi['tmp'], $upload_dir . $filename)) {
+                    $imgStmt = mysqli_prepare($conn,
+                        "INSERT INTO report_images (report_id, img_type, img_number, img_path) VALUES (?, 'hallmark', ?, ?)");
+                    mysqli_stmt_bind_param($imgStmt, 'iis', $report_id, $img_number, $rel_path);
+                    mysqli_stmt_execute($imgStmt);
+                    mysqli_stmt_close($imgStmt);
+                } else {
+                    error_log("Hallmark report {$report_id}: could not save photo {$img_number}");
+                }
             }
         }
 
@@ -235,11 +245,11 @@ if (isset($_GET['report_id'])) {
         }
         $report_created = true;
         $imgStmt = mysqli_prepare($conn,
-            "SELECT img_path FROM report_images WHERE report_id=? AND img_type='hallmark' ORDER BY img_number ASC LIMIT 1");
+            "SELECT img_path FROM report_images WHERE report_id=? AND img_type='hallmark' ORDER BY img_number ASC LIMIT " . HALLMARK_MAX_PHOTOS);
         mysqli_stmt_bind_param($imgStmt, 'i', $report_id);
         mysqli_stmt_execute($imgStmt);
-        $imgRow       = mysqli_fetch_assoc(mysqli_stmt_get_result($imgStmt));
-        $report_image = $imgRow ? $imgRow['img_path'] : null;
+        $imgResult = mysqli_stmt_get_result($imgStmt);
+        while ($r = mysqli_fetch_assoc($imgResult)) $report_images[] = $r['img_path'];
         mysqli_stmt_close($imgStmt);
     }
 }
@@ -321,7 +331,9 @@ if (isset($_GET['report_id'])) {
         .form-actions{display:flex;justify-content:flex-end;padding:14px 18px;background:var(--s2);border-top:1px solid var(--border);}
 
         /* ── Drag & drop photo zone ── */
-        .dz-wrap{display:flex;flex-direction:column;gap:6px;}
+        .dz-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;}
+        @media(max-width:700px){.dz-grid{grid-template-columns:1fr;}}
+        .dz-wrap{display:flex;flex-direction:column;gap:6px;min-width:0;}
         .drop-zone{
             position:relative;display:flex;flex-direction:column;
             align-items:center;justify-content:center;gap:6px;
@@ -387,6 +399,11 @@ if (isset($_GET['report_id'])) {
             display:block;max-height:340px;object-fit:cover;
         }
         .cam-box-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;}
+        .cam-thumbs{display:none;gap:6px;margin-top:10px;}
+        .cam-thumbs.show{display:flex;}
+        .cam-thumb{flex:1 1 0;min-width:0;height:64px;border:1.5px dashed var(--border);border-radius:var(--rs);background:var(--s2);display:flex;align-items:center;justify-content:center;font-size:.7rem;font-weight:600;color:var(--t4);overflow:hidden;}
+        .cam-thumb.next{border-color:var(--cyan);color:var(--cyan);background:var(--cyan-bg);}
+        .cam-thumb img{width:100%;height:100%;object-fit:cover;display:block;}
         .cam-error{
             display:none;padding:10px 12px;border-radius:var(--rs);
             background:var(--red-bg);border:1px solid var(--red-b);color:#991b1b;
@@ -420,13 +437,15 @@ if (isset($_GET['report_id'])) {
         .hallmark-value-container{flex:1;display:flex;align-items:center;justify-content:center;border-bottom:2.5px solid #000;padding:4px 12px;overflow:hidden;}
         .hallmark-value{font-size:40px;font-weight:bold;line-height:1;color:#000;text-align:center;word-wrap:break-word;word-break:break-word;max-width:100%;font-family:'Times New Roman',Times,serif;}
         .hallmark-label{font-size:15px;font-weight:700;text-align:center;padding:4px;color:#000;line-height:1;font-family:'Times New Roman',Times,serif;}
-        /* Lower section: FIXED 153px tall so the overall report size never changes.
-           Left  = jewellery image: height 100%, width auto, faint 1px grey border only, no margin / radius / letterbox.
-           Right = whatever width the image leaves free; signature + authenticity note adapt to it. */
-        .report-lower{display:flex;align-items:stretch;gap:12px;height:153px;padding:3px 8px;overflow:hidden;}
-        .report-photo-col{flex:0 0 auto;height:100%;display:block;margin:0;padding:0;}
-        .report-photo{height:100%;width:auto;max-width:440px;display:block;margin:0;padding:0;border:1px solid rgba(0,0,0,.14);border-radius:0;box-shadow:none;object-fit:contain;}
-        .report-sign-col{flex:0 1 240px;margin-left:auto;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;container-type:inline-size;}
+        /* Lower section: at least 153px tall; grows if a photo is taller.
+           Left  = up to 3 jewellery photos sharing all the width up to the signature, natural height.
+           Right = signature + authenticity note, fixed 240px. */
+        .report-lower{display:flex;align-items:stretch;gap:12px;min-height:153px;padding:3px 8px;}
+        /* Photos: fixed width, height follows each image's own aspect ratio (no crop, no stretch) */
+        /* The photo area runs from the left edge up to the signature column; photos split it equally */
+        .report-photo-col{flex:1 1 auto;min-width:0;display:flex;align-items:flex-start;gap:4px;margin:0;padding:0;}
+        .report-photo{flex:1 1 0;min-width:0;width:auto;height:auto;display:block;margin:0;padding:0;border:1px solid rgba(0,0,0,.14);border-radius:0;box-shadow:none;}
+        .report-sign-col{flex:0 0 240px;margin-left:auto;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;container-type:inline-size;}
         .report-sign-box{width:100%;margin:0 0 5px;border-top:1px solid #000;padding-top:4px;text-align:center;}
         .report-sign-box span{font-size:10px;font-weight:700;color:#000;letter-spacing:.03em;}
         .auth-note{flex:0 0 auto;text-align:center;font-size:9px;font-size:clamp(8px,4.2cqw,10px);line-height:1.3;color:#006400;margin:0;text-wrap:balance;overflow-wrap:break-word;}
@@ -611,40 +630,47 @@ if (isset($_GET['report_id'])) {
                         <?= htmlspecialchars($upload_error) ?>
                     </div>
                     <?php endif; ?>
-                    <div class="dz-wrap" style="max-width:320px;">
-                        <label class="lbl">Sample Photo
-                            <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--t4);">Optional · max 300 KB</span>
-                        </label>
-                        <div class="drop-zone" id="dz_photo"
-                             onclick="document.getElementById('photo').click()"
-                             ondragenter="dzEnter(event,this)"
-                             ondragover="dzOver(event)"
-                             ondragleave="dzLeave(event,this)"
-                             ondrop="dzDrop(event,this,'photo','photo_prev')">
-                            <div class="dz-placeholder">
-                                <i class="fas fa-cloud-arrow-up"></i>
-                                <span>Drag & drop or click</span>
-                                <small>JPG · PNG · WEBP · max 300 KB</small>
+                    <label class="lbl">Sample Photos
+                        <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--t4);">Optional · up to <?= HALLMARK_MAX_PHOTOS ?> · JPG/PNG/WEBP · max 300 KB each</span>
+                    </label>
+                    <button type="button" class="btn-webcam" style="margin:0 0 10px;" onclick="openCamera(1, true)">
+                        <i class="fas fa-images"></i> Capture All <?= HALLMARK_MAX_PHOTOS ?> with Webcam
+                    </button>
+                    <div class="dz-grid">
+                        <?php for ($n = 1; $n <= HALLMARK_MAX_PHOTOS; $n++): ?>
+                        <div class="dz-wrap">
+                            <div class="drop-zone" id="dz_photo_<?= $n ?>"
+                                 onclick="document.getElementById('photo_<?= $n ?>').click()"
+                                 ondragenter="dzEnter(event,this)"
+                                 ondragover="dzOver(event)"
+                                 ondragleave="dzLeave(event,this)"
+                                 ondrop="dzDrop(event,this,<?= $n ?>)">
+                                <div class="dz-placeholder">
+                                    <i class="fas fa-cloud-arrow-up"></i>
+                                    <span>Photo <?= $n ?></span>
+                                    <small>Drag &amp; drop or click</small>
+                                </div>
+                                <div class="dz-compressing-overlay">
+                                    <i class="fas fa-spinner fa-spin"></i>
+                                    <span>Loading...</span>
+                                </div>
+                                <img id="photo_prev_<?= $n ?>" class="dz-preview" alt="Photo <?= $n ?> preview">
+                                <button type="button" class="dz-clear"
+                                        onclick="dzClear(event,<?= $n ?>)" title="Remove">
+                                    <i class="fas fa-times"></i>
+                                </button>
                             </div>
-                            <div class="dz-compressing-overlay">
-                                <i class="fas fa-spinner fa-spin"></i>
-                                <span>Loading...</span>
-                            </div>
-                            <img id="photo_prev" class="dz-preview" alt="Photo preview">
-                            <button type="button" class="dz-clear"
-                                    onclick="dzClear(event,'dz_photo','photo','photo_prev')" title="Remove">
-                                <i class="fas fa-times"></i>
+                            <div class="dz-info" id="photo_info_<?= $n ?>"></div>
+                            <input type="file" id="photo_<?= $n ?>" name="photo_<?= $n ?>" class="dz-input"
+                                   accept=".jpg,.jpeg,.png,.webp"
+                                   capture="environment"
+                                   onchange="dzFromInput(this,<?= $n ?>)">
+
+                            <button type="button" class="btn-webcam" onclick="openCamera(<?= $n ?>)">
+                                <i class="fas fa-camera"></i> Use Webcam
                             </button>
                         </div>
-                        <div class="dz-info" id="photo_info"></div>
-                        <input type="file" id="photo" name="photo" class="dz-input"
-                               accept=".jpg,.jpeg,.png,.webp"
-                               capture="environment"
-                               onchange="dzFromInput(this,'dz_photo','photo_prev')">
-
-                        <button type="button" class="btn-webcam" id="webcamBtn" onclick="openCamera()">
-                            <i class="fas fa-camera"></i> Use Webcam Instead
-                        </button>
+                        <?php endfor; ?>
                     </div>
                 </div>
 
@@ -739,9 +765,11 @@ if (isset($_GET['report_id'])) {
 
             <!-- Lower section: image (left, full height) | signature + authenticity note (right) -->
             <div class="report-lower">
-                <?php if (!empty($report_image)): ?>
-                <div class="report-photo-col">
-                    <img src="<?= htmlspecialchars($report_image) ?>" alt="Sample photo" class="report-photo">
+                <?php if (!empty($report_images)): ?>
+                <div class="report-photo-col n<?= count($report_images) ?>">
+                    <?php foreach ($report_images as $i => $img_path): ?>
+                    <img src="<?= htmlspecialchars($img_path) ?>" alt="Sample photo <?= $i + 1 ?>" class="report-photo">
+                    <?php endforeach; ?>
                 </div>
                 <?php endif; ?>
 
@@ -830,7 +858,7 @@ if (isset($_GET['report_id'])) {
 <div class="cam-modal" id="camModal">
     <div class="cam-box">
         <div class="cam-box-hd">
-            <span><i class="fas fa-camera" style="color:var(--cyan);margin-right:6px;"></i>Capture Sample Photo</span>
+            <span><i class="fas fa-camera" style="color:var(--cyan);margin-right:6px;"></i>Capture Sample Photo <span id="camSlotLabel"></span></span>
             <i class="fas fa-xmark" onclick="closeCamera()"></i>
         </div>
 
@@ -839,8 +867,11 @@ if (isset($_GET['report_id'])) {
         <video id="camVideo" autoplay playsinline muted></video>
         <canvas id="camCanvas" style="display:none;"></canvas>
 
+        <!-- Multi-capture: thumbnails of the shots taken so far -->
+        <div class="cam-thumbs" id="camThumbs"></div>
+
         <div class="cam-box-actions">
-            <button type="button" class="btn-pos btn-ghost" onclick="closeCamera()">Cancel</button>
+            <button type="button" class="btn-pos btn-ghost" id="camCancelBtn" onclick="closeCamera()">Cancel</button>
             <button type="button" class="btn-pos btn-blue" id="camCaptureBtn" onclick="captureFromCamera()">
                 <i class="fas fa-camera" style="font-size:.65rem;"></i> Capture Photo
             </button>
@@ -868,36 +899,45 @@ function selectBillItem(i) {
 const ALLOWED_TYPES = ['image/jpeg','image/jpg','image/png','image/webp'];
 const MAX_BYTES     = 300 * 1024;   // 300 KB hard limit (same limit enforced on the server)
 
-function setPhotoInfo(text) {
-    const el = document.getElementById('photo_info');
+// Each photo slot n (1..3) uses ids: dz_photo_n, photo_n, photo_prev_n, photo_info_n
+function setPhotoInfo(n, text) {
+    const el = document.getElementById('photo_info_' + n);
     if (el) el.textContent = text;
 }
 
-function handleIncomingFile(file, zoneId, previewId, inputId) {
+function resetSlot(n) {
+    document.getElementById('photo_' + n).value = '';
+    document.getElementById('photo_prev_' + n).src = '';
+    document.getElementById('dz_photo_' + n).classList.remove('has-file');
+    setPhotoInfo(n, '');
+}
+
+function setSlotFile(n, file) {
+    const dt = new DataTransfer();
+    dt.items.add(file);
+    document.getElementById('photo_' + n).files = dt.files;
+    document.getElementById('photo_prev_' + n).src = URL.createObjectURL(file);
+    document.getElementById('dz_photo_' + n).classList.add('has-file');
+    setPhotoInfo(n, `${(file.size/1024).toFixed(0)} KB`);
+}
+
+function handleIncomingFile(file, n) {
     if (!ALLOWED_TYPES.includes(file.type)) {
         alert('Only JPG, PNG, or WEBP images are allowed.');
-        document.getElementById(inputId).value = '';
+        resetSlot(n);
         return;
     }
     if (file.size > MAX_BYTES) {
-        alert('Photo is too large (' + (file.size/1024).toFixed(0) + ' KB). Maximum allowed size is 300 KB.');
-        document.getElementById(inputId).value = '';
-        document.getElementById(previewId).src = '';
-        document.getElementById(zoneId).classList.remove('has-file');
-        setPhotoInfo('');
+        alert('Photo ' + n + ' is too large (' + (file.size/1024).toFixed(0) + ' KB). Maximum allowed size is 300 KB.');
+        resetSlot(n);
         return;
     }
-    const dt = new DataTransfer();
-    dt.items.add(file);
-    document.getElementById(inputId).files = dt.files;
-    document.getElementById(previewId).src = URL.createObjectURL(file);
-    document.getElementById(zoneId).classList.add('has-file');
-    setPhotoInfo(`${(file.size/1024).toFixed(0)} KB`);
+    setSlotFile(n, file);
 }
 
 // ── Drag & Drop handlers ───────────────────────────────────────────────────
-function dzFromInput(input, zoneId, previewId) {
-    if (input.files && input.files[0]) handleIncomingFile(input.files[0], zoneId, previewId, input.id);
+function dzFromInput(input, n) {
+    if (input.files && input.files[0]) handleIncomingFile(input.files[0], n);
 }
 function dzEnter(e, zone) {
     e.preventDefault();
@@ -909,25 +949,50 @@ function dzOver(e) {
 function dzLeave(e, zone) {
     if (!zone.contains(e.relatedTarget)) zone.classList.remove('dz-over');
 }
-function dzDrop(e, zone, inputId, previewId) {
+function dzDrop(e, zone, n) {
     e.preventDefault();
     zone.classList.remove('dz-over');
     const file = e.dataTransfer.files[0];
     if (!file) return;
-    handleIncomingFile(file, zone.id, previewId, inputId);
+    handleIncomingFile(file, n);
 }
-function dzClear(e, zoneId, inputId, previewId) {
+function dzClear(e, n) {
     e.stopPropagation();
-    document.getElementById(inputId).value = '';
-    document.getElementById(previewId).src  = '';
-    document.getElementById(zoneId).classList.remove('has-file');
-    setPhotoInfo('');
+    resetSlot(n);
 }
 
 // ── Webcam Capture ─────────────────────────────────────────────────────────
 let camStream = null;
+let camSlot   = 1;     // which photo slot the next webcam capture goes into
+let camMulti  = false; // true = "Capture All" mode: fill slots 1..MAX one after another
+const MAX_PHOTOS = <?= HALLMARK_MAX_PHOTOS ?>;
 
-async function openCamera() {
+// Updates the modal title, thumbnails and Cancel/Done label for the current capture state
+function updateCamUi() {
+    document.getElementById('camSlotLabel').textContent =
+        camMulti ? `${camSlot} of ${MAX_PHOTOS}` : camSlot;
+    document.getElementById('camCancelBtn').textContent =
+        (camMulti && camSlot > 1) ? 'Done' : 'Cancel';
+
+    const thumbs = document.getElementById('camThumbs');
+    thumbs.classList.toggle('show', camMulti);
+    if (!camMulti) { thumbs.innerHTML = ''; return; }
+    let html = '';
+    for (let i = 1; i <= MAX_PHOTOS; i++) {
+        if (i < camSlot) {
+            const src = document.getElementById('photo_prev_' + i).src;
+            html += `<div class="cam-thumb"><img src="${src}" alt="Photo ${i}"></div>`;
+        } else {
+            html += `<div class="cam-thumb${i === camSlot ? ' next' : ''}">Photo ${i}</div>`;
+        }
+    }
+    thumbs.innerHTML = html;
+}
+
+async function openCamera(n, multi) {
+    camSlot  = n || 1;
+    camMulti = !!multi;
+    updateCamUi();
     const modal  = document.getElementById('camModal');
     const errBox = document.getElementById('camError');
     errBox.classList.remove('show');
@@ -996,12 +1061,14 @@ async function captureFromCamera() {
             return;
         }
         const file = new File([blob], `webcam_${Date.now()}.jpg`, { type: 'image/jpeg' });
-        const dt = new DataTransfer();
-        dt.items.add(file);
-        document.getElementById('photo').files = dt.files;
-        document.getElementById('photo_prev').src = URL.createObjectURL(file);
-        document.getElementById('dz_photo').classList.add('has-file');
-        setPhotoInfo(`${(file.size/1024).toFixed(0)} KB`);
+        setSlotFile(camSlot, file);
+
+        // Capture All: keep the camera open and move on to the next slot
+        if (camMulti && camSlot < MAX_PHOTOS) {
+            camSlot++;
+            updateCamUi();
+            return;
+        }
         closeCamera();
     }, 'image/jpeg', 0.92);
 }
