@@ -60,6 +60,15 @@ if (!$report_data) {
 }
 
 $report_id  = (int)$report_data['id'];
+
+// Jeweller's phone lives on the order, not the report
+$customer_phone = null;
+$phStmt = mysqli_prepare($conn, "SELECT customer_phone FROM orders WHERE order_id = ?");
+mysqli_stmt_bind_param($phStmt, 'i', $report_data['order_id']);
+mysqli_stmt_execute($phStmt);
+$phRow = mysqli_fetch_assoc(mysqli_stmt_get_result($phStmt));
+if ($phRow) $customer_phone = $phRow['customer_phone'];
+mysqli_stmt_close($phStmt);
 $isSilver   = false;
 $isHallmark = stripos($report_data['service_name'] ?? '', 'hallmark') !== false;
 
@@ -83,11 +92,11 @@ if (!$isHallmark) {
 $images = [];
 if ($isHallmark) {
     $imgStmt = mysqli_prepare($conn,
-        "SELECT img_path FROM report_images WHERE report_id=? AND img_type='hallmark' ORDER BY img_number ASC LIMIT 1");
+        "SELECT img_path FROM report_images WHERE report_id=? AND img_type='hallmark' ORDER BY img_number ASC LIMIT 3");
     mysqli_stmt_bind_param($imgStmt, 'i', $report_id);
     mysqli_stmt_execute($imgStmt);
-    $imgRow = mysqli_fetch_assoc(mysqli_stmt_get_result($imgStmt));
-    if ($imgRow) $images[] = $imgRow['img_path'];
+    $imgResult = mysqli_stmt_get_result($imgStmt);
+    while ($r = mysqli_fetch_assoc($imgResult)) $images[] = $r['img_path'];
     mysqli_stmt_close($imgStmt);
 } else {
     $imgStmt = mysqli_prepare($conn,
@@ -113,6 +122,7 @@ respond([
     'huid'        => $report_data['huid'],
     'order_id'    => $report_data['order_id'],
     'customer_name'   => $report_data['customer_name'],
+    'customer_phone'  => $customer_phone,
     'item_name'       => $report_data['item_name'],
     'weight'          => $report_data['weight'],
     'created_at'      => $report_data['created_at'],
