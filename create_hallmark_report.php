@@ -138,7 +138,7 @@ if (isset($_POST['submit_report']) && !isset($_GET['report_id'])) {
 
     // ── Validate images (up to HALLMARK_MAX_PHOTOS, each optional) ─────────
     $allowed_types = ['image/jpeg','image/jpg','image/png','image/webp'];
-    $max_size      = 300 * 1024; // 300 KB per photo — original image is stored as-is, no compression
+    $max_size      = 500 * 1024; // 500 KB per photo — browser saves each photo as a 1080×1080 JPEG (see hallmark_photo.js)
     $photo_infos   = [];
 
     for ($n = 1; $n <= HALLMARK_MAX_PHOTOS; $n++) {
@@ -149,7 +149,7 @@ if (isset($_POST['submit_report']) && !isset($_GET['report_id'])) {
             $upload_error = "Photo {$n} upload error (code {$file['error']})."; break;
         }
         if ($file['size'] > $max_size) {
-            $upload_error = "Photo {$n} is too large. Maximum allowed size is 300 KB."; break;
+            $upload_error = "Photo {$n} is too large. Maximum allowed size is 500 KB."; break;
         }
         $finfo = new finfo(FILEINFO_MIME_TYPE);
         $mime  = $finfo->file($file['tmp_name']);
@@ -394,10 +394,12 @@ if (isset($_GET['report_id'])) {
         .cam-box-hd span{font-size:.875rem;font-weight:700;color:var(--t1);}
         .cam-box-hd i{cursor:pointer;color:var(--t4);font-size:1rem;}
         .cam-box-hd i:hover{color:var(--t1);}
+        /* Square preview = exactly the 1:1 area that gets saved */
         #camVideo{
-            width:100%;border-radius:var(--rs);background:#111;
-            display:block;max-height:340px;object-fit:cover;
+            width:100%;max-width:380px;margin:0 auto;aspect-ratio:1/1;border-radius:var(--rs);background:#111;
+            display:block;object-fit:cover;outline:2px solid var(--cyan);outline-offset:-2px;
         }
+        .cam-hint{font-size:.75rem;color:var(--t3);text-align:center;margin-top:8px;}
         .cam-box-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;}
         .cam-thumbs{display:none;gap:6px;margin-top:10px;}
         .cam-thumbs.show{display:flex;}
@@ -631,7 +633,7 @@ if (isset($_GET['report_id'])) {
                     </div>
                     <?php endif; ?>
                     <label class="lbl">Sample Photos
-                        <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--t4);">Optional · up to <?= HALLMARK_MAX_PHOTOS ?> · JPG/PNG/WEBP · max 300 KB each</span>
+                        <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--t4);">Optional · up to <?= HALLMARK_MAX_PHOTOS ?> · any JPG/PNG/WEBP · saved as 1080×1080 HD JPEG</span>
                     </label>
                     <button type="button" class="btn-webcam" style="margin:0 0 10px;" onclick="openCamera(1, true)">
                         <i class="fas fa-images"></i> Capture All <?= HALLMARK_MAX_PHOTOS ?> with Webcam
@@ -865,6 +867,7 @@ if (isset($_GET['report_id'])) {
         <div class="cam-error" id="camError"></div>
 
         <video id="camVideo" autoplay playsinline muted></video>
+        <div class="cam-hint">Place the ornament inside the square — fill most of it, good light, wait for focus.</div>
         <canvas id="camCanvas" style="display:none;"></canvas>
 
         <!-- Multi-capture: thumbnails of the shots taken so far -->
@@ -879,6 +882,7 @@ if (isset($_GET['report_id'])) {
     </div>
 </div>
 
+<script src="hallmark_photo.js"></script>
 <script>
 // ── Bill item selection ────────────────────────────────────────────────────
 const billItems = <?= isset($bill_items) ? json_encode($bill_items) : '[]' ?>;
@@ -895,9 +899,7 @@ function selectBillItem(i) {
     event.currentTarget.classList.add('selected');
 }
 
-// ── Photo validation: original image is kept as-is (no compression) ────────
-const ALLOWED_TYPES = ['image/jpeg','image/jpg','image/png','image/webp'];
-const MAX_BYTES     = 300 * 1024;   // 300 KB hard limit (same limit enforced on the server)
+// ── Photos: every photo is turned into a 1080×1080 JPEG (≤ 500 KB) by hallmark_photo.js ──
 
 // Each photo slot n (1..3) uses ids: dz_photo_n, photo_n, photo_prev_n, photo_info_n
 function setPhotoInfo(n, text) {
@@ -921,18 +923,18 @@ function setSlotFile(n, file) {
     setPhotoInfo(n, `${(file.size/1024).toFixed(0)} KB`);
 }
 
-function handleIncomingFile(file, n) {
-    if (!ALLOWED_TYPES.includes(file.type)) {
-        alert('Only JPG, PNG, or WEBP images are allowed.');
+// Upload / drop: whole photo placed on a white 1080 square (nothing cropped off)
+async function handleIncomingFile(file, n) {
+    const zone = document.getElementById('dz_photo_' + n);
+    zone.classList.add('dz-compressing');
+    try {
+        setSlotFile(n, await hmFileToSquareJpeg(file));
+    } catch (e) {
+        alert('Photo ' + n + ': ' + e.message);
         resetSlot(n);
-        return;
+    } finally {
+        zone.classList.remove('dz-compressing');
     }
-    if (file.size > MAX_BYTES) {
-        alert('Photo ' + n + ' is too large (' + (file.size/1024).toFixed(0) + ' KB). Maximum allowed size is 300 KB.');
-        resetSlot(n);
-        return;
-    }
-    setSlotFile(n, file);
 }
 
 // ── Drag & Drop handlers ───────────────────────────────────────────────────
@@ -1008,10 +1010,7 @@ async function openCamera(n, multi) {
     modal.classList.add('open');
 
     try {
-        camStream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 1280 }, height: { ideal: 720 } },
-            audio: false
-        });
+        camStream = await navigator.mediaDevices.getUserMedia(HM_CAMERA_CONSTRAINTS);
         document.getElementById('camVideo').srcObject = camStream;
     } catch (e) {
         let msg = 'Could not access the webcam.';
@@ -1037,40 +1036,30 @@ async function captureFromCamera() {
     const video = document.getElementById('camVideo');
     const btn   = document.getElementById('camCaptureBtn');
 
-    if (!video.videoWidth) {
-        alert('Camera is still starting up — please wait a moment and try again.');
-        return;
-    }
-
-    const rawCanvas = document.createElement('canvas');
-    rawCanvas.width  = video.videoWidth;
-    rawCanvas.height = video.videoHeight;
-    rawCanvas.getContext('2d').drawImage(video, 0, 0, rawCanvas.width, rawCanvas.height);
-
     const origLabel = btn.innerHTML;
     btn.disabled = true;
     btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Capturing...';
 
-    // Encode the frame once at high quality (no resizing / no iterative compression)
-    rawCanvas.toBlob(blob => {
+    // Centre square of the frame → 1080×1080 JPEG
+    let file;
+    try {
+        file = await hmVideoToSquareJpeg(video);
+    } catch (e) {
+        alert(e.message);
+        return;
+    } finally {
         btn.disabled = false;
         btn.innerHTML = origLabel;
-        if (!blob) { alert('Could not capture the photo. Please try again.'); return; }
-        if (blob.size > MAX_BYTES) {
-            alert('Captured photo is ' + (blob.size/1024).toFixed(0) + ' KB, which exceeds the 300 KB limit. Please try again.');
-            return;
-        }
-        const file = new File([blob], `webcam_${Date.now()}.jpg`, { type: 'image/jpeg' });
-        setSlotFile(camSlot, file);
+    }
+    setSlotFile(camSlot, file);
 
-        // Capture All: keep the camera open and move on to the next slot
-        if (camMulti && camSlot < MAX_PHOTOS) {
-            camSlot++;
-            updateCamUi();
-            return;
-        }
-        closeCamera();
-    }, 'image/jpeg', 0.92);
+    // Capture All: keep the camera open and move on to the next slot
+    if (camMulti && camSlot < MAX_PHOTOS) {
+        camSlot++;
+        updateCamUi();
+        return;
+    }
+    closeCamera();
 }
 
 // Close modal on backdrop click, and stop camera if user navigates away

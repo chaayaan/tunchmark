@@ -141,7 +141,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') !== 'gener
 
     // ── Image upload ──────────────────────────────────────────────────────
     $allowed_types = ['image/jpeg','image/jpg','image/png','image/webp'];
-    $max_size      = 45 * 1024; // 45 KB — client compresses to 30-40 KB, this is a small safety buffer
+    $max_size      = 45 * 1024;  // tunch: 45 KB — client compresses to 30-40 KB, this is a small safety buffer
+    $hm_max_size   = 500 * 1024; // hallmark: 500 KB — client saves a 1080×1080 JPEG (see hallmark_photo.js)
     $photo_paths   = [];
 
     // Helper: delete existing image file + DB row for a given slot
@@ -168,7 +169,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') !== 'gener
             if (!isset($_FILES[$key]) || $_FILES[$key]['error'] === UPLOAD_ERR_NO_FILE) continue;
             $file = $_FILES[$key];
             if ($file['error'] !== UPLOAD_ERR_OK)       { $upload_error = "Upload error on photo $n."; break; }
-            if ($file['size'] > $max_size)              { $upload_error = "Photo $n is too large. Please re-select or re-capture the photo so it can be compressed again."; break; }
+            if ($file['size'] > $hm_max_size)           { $upload_error = "Photo $n is too large (max 500 KB). Please re-select or re-capture the photo."; break; }
             $finfo = new finfo(FILEINFO_MIME_TYPE);
             $mime  = $finfo->file($file['tmp_name']);
             if (!in_array($mime, $allowed_types))       { $upload_error = "Photo $n: only JPG/PNG/WEBP allowed."; break; }
@@ -454,6 +455,10 @@ require_once 'navbar.php';
             width:100%;border-radius:var(--rs);background:#111;
             display:block;max-height:340px;object-fit:cover;
         }
+        /* Hallmark: square preview = exactly the 1:1 area that gets saved */
+        #camVideo.hm-square{max-width:380px;max-height:none;margin:0 auto;aspect-ratio:1/1;outline:2px solid var(--cyan);outline-offset:-2px;}
+        .cam-hint{display:none;font-size:.75rem;color:var(--t3);text-align:center;margin-top:8px;}
+        .cam-hint.show{display:block;}
         .cam-box-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:12px;}
         .cam-error{
             display:none;padding:10px 12px;border-radius:var(--rs);
@@ -642,7 +647,7 @@ require_once 'navbar.php';
             <div>
                 <label class="lbl">Sample Photos
                     <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--t4);">
-                        Optional · up to <?= HALLMARK_MAX_PHOTOS ?> · auto-compressed to ~30-40 KB
+                        Optional · up to <?= HALLMARK_MAX_PHOTOS ?> · any JPG/PNG/WEBP · saved as 1080×1080 HD JPEG
                     </span>
                 </label>
                 <?php
@@ -1014,6 +1019,7 @@ require_once 'navbar.php';
         <div class="cam-error" id="camError"></div>
 
         <video id="camVideo" autoplay playsinline muted></video>
+        <div class="cam-hint" id="camHint">Place the ornament inside the square — fill most of it, good light, wait for focus.</div>
 
         <div class="cam-box-actions">
             <button type="button" class="btn-pos btn-ghost" onclick="closeCamera()">Cancel</button>
@@ -1024,6 +1030,7 @@ require_once 'navbar.php';
     </div>
 </div>
 
+<script src="hallmark_photo.js"></script>
 <script>
 const GOLD_ELEMENTS   = <?= json_encode($GOLD_ELEMENTS) ?>;
 const SILVER_ELEMENTS = <?= json_encode($SILVER_ELEMENTS) ?>;
@@ -1196,6 +1203,8 @@ function renameToJpg(originalName) {
     return `${base}_compressed.jpg`;
 }
 
+const isHallmarkSlot = slotKey => /^hallmark_/.test(slotKey || '');
+
 async function handleIncomingFile(file, zoneId, previewId, inputId, slotKey) {
     if (!ALLOWED_TYPES.includes(file.type)) {
         alert('Only JPG, PNG, or WEBP images are allowed.');
@@ -1204,8 +1213,10 @@ async function handleIncomingFile(file, zoneId, previewId, inputId, slotKey) {
     const zone = document.getElementById(zoneId);
     zone.classList.add('dz-compressing');
     try {
-        const compressedBlob = await compressFileToTarget(file);
-        const newFile = new File([compressedBlob], renameToJpg(file.name), { type: 'image/jpeg' });
+        // Hallmark → 1080×1080 HD JPEG on a white square (hallmark_photo.js); tunch → 30-40 KB as before
+        const newFile = isHallmarkSlot(slotKey)
+            ? await hmFileToSquareJpeg(file)
+            : new File([await compressFileToTarget(file)], renameToJpg(file.name), { type: 'image/jpeg' });
 
         const dt = new DataTransfer();
         dt.items.add(newFile);
@@ -1254,6 +1265,10 @@ async function openCamera(inputId, zoneId, previewId, slotKey) {
     camTargetPrev  = previewId;
     camTargetSlot  = slotKey || null;
 
+    const hmSquare = isHallmarkSlot(camTargetSlot);
+    document.getElementById('camVideo').classList.toggle('hm-square', hmSquare);
+    document.getElementById('camHint').classList.toggle('show', hmSquare);
+
     const modal  = document.getElementById('camModal');
     const errBox = document.getElementById('camError');
     errBox.classList.remove('show');
@@ -1269,10 +1284,9 @@ async function openCamera(inputId, zoneId, previewId, slotKey) {
     modal.classList.add('open');
 
     try {
-        camStream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 1280 }, height: { ideal: 720 } },
-            audio: false
-        });
+        camStream = await navigator.mediaDevices.getUserMedia(
+            hmSquare ? HM_CAMERA_CONSTRAINTS   // Full HD for hallmark photos
+                     : { video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
         document.getElementById('camVideo').srcObject = camStream;
     } catch (e) {
         let msg = 'Could not access the webcam.';
@@ -1307,28 +1321,34 @@ async function captureFromCamera() {
         return;
     }
 
-    const rawCanvas = document.createElement('canvas');
-    rawCanvas.width  = video.videoWidth;
-    rawCanvas.height = video.videoHeight;
-    rawCanvas.getContext('2d').drawImage(video, 0, 0, rawCanvas.width, rawCanvas.height);
-
     const origLabel = btn.innerHTML;
     btn.disabled = true;
-    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Compressing...';
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Capturing...';
 
     try {
-        // Resize (if needed) then run the same quality-search pipeline used for file uploads
-        const scale = Math.min(1, MAX_DIMENSION / Math.max(rawCanvas.width, rawCanvas.height));
-        const resized = document.createElement('canvas');
-        resized.width  = Math.round(rawCanvas.width  * scale);
-        resized.height = Math.round(rawCanvas.height * scale);
-        const rctx = resized.getContext('2d');
-        rctx.imageSmoothingEnabled = true;
-        rctx.imageSmoothingQuality = 'high';
-        rctx.drawImage(rawCanvas, 0, 0, resized.width, resized.height);
+        let file;
+        if (isHallmarkSlot(camTargetSlot)) {
+            // Hallmark: centre square of the frame → 1080×1080 HD JPEG
+            file = await hmVideoToSquareJpeg(video);
+        } else {
+            // Tunch: resize (if needed) then the same 30-40 KB quality search used for file uploads
+            const rawCanvas = document.createElement('canvas');
+            rawCanvas.width  = video.videoWidth;
+            rawCanvas.height = video.videoHeight;
+            rawCanvas.getContext('2d').drawImage(video, 0, 0, rawCanvas.width, rawCanvas.height);
 
-        const blob = await compressToRange(resized, TARGET_MIN_BYTES, TARGET_MAX_BYTES);
-        const file = new File([blob], `webcam_${Date.now()}.jpg`, { type: 'image/jpeg' });
+            const scale = Math.min(1, MAX_DIMENSION / Math.max(rawCanvas.width, rawCanvas.height));
+            const resized = document.createElement('canvas');
+            resized.width  = Math.round(rawCanvas.width  * scale);
+            resized.height = Math.round(rawCanvas.height * scale);
+            const rctx = resized.getContext('2d');
+            rctx.imageSmoothingEnabled = true;
+            rctx.imageSmoothingQuality = 'high';
+            rctx.drawImage(rawCanvas, 0, 0, resized.width, resized.height);
+
+            const blob = await compressToRange(resized, TARGET_MIN_BYTES, TARGET_MAX_BYTES);
+            file = new File([blob], `webcam_${Date.now()}.jpg`, { type: 'image/jpeg' });
+        }
 
         const dt = new DataTransfer();
         dt.items.add(file);
