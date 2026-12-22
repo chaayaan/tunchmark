@@ -23,7 +23,7 @@ $goldCode      = '';
 $jointCode     = '';
 $isHallmark    = false;
 $report_images = [];
-$report_image  = null;
+$hallmark_images = [];
 $nbNote        = 'The report pertains to specific point and not responsible for other point or melting issues.';
 
 if ($report_data) {
@@ -47,11 +47,11 @@ if ($report_data) {
 
     if ($isHallmark) {
         $imgStmt = mysqli_prepare($conn,
-            "SELECT img_path FROM report_images WHERE report_id=? AND img_type='hallmark' ORDER BY img_number ASC LIMIT 1");
+            "SELECT img_path FROM report_images WHERE report_id=? AND img_type='hallmark' ORDER BY img_number ASC LIMIT 3");
         mysqli_stmt_bind_param($imgStmt, 'i', $report_id);
         mysqli_stmt_execute($imgStmt);
-        $imgRow       = mysqli_fetch_assoc(mysqli_stmt_get_result($imgStmt));
-        $report_image = $imgRow ? $imgRow['img_path'] : null;
+        $imgResult = mysqli_stmt_get_result($imgStmt);
+        while ($r = mysqli_fetch_assoc($imgResult)) $hallmark_images[] = $r['img_path'];
         mysqli_stmt_close($imgStmt);
     } else {
         $imgStmt = mysqli_prepare($conn,
@@ -688,13 +688,15 @@ $cardWidth = ($isHallmark && $report_data) ? 750 : 680;
                             </div>
                         </div>
 
-                        <?php if (!empty($report_image)): ?>
+                        <?php if (!empty($hallmark_images)): ?>
                         <div style="display:flex;gap:0;margin:6px 8px 4px;align-items:stretch;min-height:90px;">
-                            <div style="flex:0 0 58.333%;max-width:58.333%;display:flex;align-items:flex-end;padding-right:8px;">
-                                <img src="<?= htmlspecialchars($report_image) ?>" alt="Sample photo"
-                                    style="width:auto;height:105px;object-fit:contain;border-radius:4px;border:1px solid #ddd;">
+                            <div style="flex:1 1 auto;min-width:0;display:flex;align-items:flex-end;gap:4px;padding-right:8px;">
+                                <?php foreach ($hallmark_images as $i => $img_path): ?>
+                                <img src="<?= htmlspecialchars($img_path) ?>" alt="Sample photo <?= $i + 1 ?>"
+                                    style="flex:1 1 0;min-width:0;width:auto;height:auto;border-radius:4px;border:1px solid #ddd;">
+                                <?php endforeach; ?>
                             </div>
-                            <div style="flex:0 0 41.667%;max-width:41.667%;display:flex;flex-direction:column;justify-content:flex-end;">
+                            <div style="flex:0 0 200px;display:flex;flex-direction:column;justify-content:flex-end;">
                                 <div style="text-align:center;font-size:11px;font-weight:bold;color:#000;padding-bottom:2px;">
                                     Authorized Signature
                                 </div>
