@@ -439,14 +439,13 @@ if (isset($_GET['report_id'])) {
         .hallmark-value-container{flex:1;display:flex;align-items:center;justify-content:center;border-bottom:2.5px solid #000;padding:4px 12px;overflow:hidden;}
         .hallmark-value{font-size:40px;font-weight:bold;line-height:1;color:#000;text-align:center;word-wrap:break-word;word-break:break-word;max-width:100%;font-family:'Times New Roman',Times,serif;}
         .hallmark-label{font-size:15px;font-weight:700;text-align:center;padding:4px;color:#000;line-height:1;font-family:'Times New Roman',Times,serif;}
-        /* Lower section: at least 153px tall; grows if a photo is taller.
-           Left  = up to 3 jewellery photos sharing all the width up to the signature, natural height.
+        /* Lower section: always 153px tall, so the report is the same height with 0, 1, 2 or 3 photos.
+           Left  = up to 3 jewellery photos side by side at full section height; they shrink to fit if too wide.
            Right = signature + authenticity note, fixed 240px. */
-        .report-lower{display:flex;align-items:stretch;gap:12px;min-height:153px;padding:3px 8px;}
-        /* Photos: fixed width, height follows each image's own aspect ratio (no crop, no stretch) */
-        /* The photo area runs from the left edge up to the signature column; photos split it equally */
-        .report-photo-col{flex:1 1 auto;min-width:0;display:flex;align-items:flex-start;gap:4px;margin:0;padding:0;}
-        .report-photo{flex:1 1 0;min-width:0;width:auto;height:auto;display:block;margin:0;padding:0;border:1px solid rgba(0,0,0,.14);border-radius:0;box-shadow:none;}
+        .report-lower{display:flex;align-items:stretch;gap:12px;height:153px;padding:3px 8px;overflow:hidden;}
+        /* Photos: fixed height, width follows each image's own aspect ratio (no crop, no stretch) */
+        .report-photo-col{flex:1 1 0;min-width:0;height:100%;display:flex;align-items:flex-start;gap:4px;margin:0;padding:0;}
+        .report-photo{flex:0 1 auto;min-width:0;width:auto;height:auto;max-height:100%;display:block;margin:0;padding:0;border:1px solid rgba(0,0,0,.14);border-radius:0;box-shadow:none;}
         .report-sign-col{flex:0 0 240px;margin-left:auto;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;container-type:inline-size;}
         .report-sign-box{width:100%;margin:0 0 5px;border-top:1px solid #000;padding-top:4px;text-align:center;}
         .report-sign-box span{font-size:10px;font-weight:700;color:#000;letter-spacing:.03em;}

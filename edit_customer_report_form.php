@@ -143,75 +143,38 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') !== 'gener
     $allowed_types = ['image/jpeg','image/jpg','image/png','image/webp'];
     $max_size      = 45 * 1024;  // tunch: 45 KB — client compresses to 30-40 KB, this is a small safety buffer
     $hm_max_size   = 500 * 1024; // hallmark: 500 KB — client saves a 1080×1080 JPEG (see hallmark_photo.js)
-    $photo_paths   = [];
+    $photo_paths   = []; // new files already moved into uploads/
+    $slots_to_drop = []; // slot numbers whose old photo is removed or replaced
 
-    // Helper: delete existing image file + DB row for a given slot
-    $deleteExistingSlot = function($type, $num) use ($conn, $report_id, $existingImages) {
-        $oldPath = $existingImages[$type][$num] ?? null;
-        if ($oldPath && file_exists(__DIR__ . '/' . $oldPath)) {
-            @unlink(__DIR__ . '/' . $oldPath);
-        }
-        $d = mysqli_prepare($conn,
-            "DELETE FROM report_images WHERE report_id=? AND img_type=? AND img_number=?");
-        mysqli_stmt_bind_param($d, 'isi', $report_id, $type, $num);
-        mysqli_stmt_execute($d);
-        mysqli_stmt_close($d);
-    };
+    $imgType     = $isHallmark ? 'hallmark' : 'tunch';
+    $photoPrefix = $isHallmark ? 'photo_h_' : 'photo_';
+    $removeKey   = $isHallmark ? 'remove_photo_hallmark_' : 'remove_photo_';
+    $slotLimit   = $isHallmark ? $hm_max_size : $max_size;
+    $relDir      = "uploads/{$imgType}_reports/";
+    $ext_map     = ['image/jpeg'=>'jpg','image/jpg'=>'jpg','image/png'=>'png','image/webp'=>'webp'];
 
-    if ($isHallmark) {
-        for ($n = 1; $n <= HALLMARK_MAX_PHOTOS; $n++) {
-            // Handle "remove" checkbox
-            if (!empty($_POST['remove_photo_hallmark_' . $n])) {
-                $deleteExistingSlot('hallmark', $n);
-            }
-            // Handle new upload
-            $key = 'photo_h_' . $n;
-            if (!isset($_FILES[$key]) || $_FILES[$key]['error'] === UPLOAD_ERR_NO_FILE) continue;
-            $file = $_FILES[$key];
-            if ($file['error'] !== UPLOAD_ERR_OK)       { $upload_error = "Upload error on photo $n."; break; }
-            if ($file['size'] > $hm_max_size)           { $upload_error = "Photo $n is too large (max 500 KB). Please re-select or re-capture the photo."; break; }
-            $finfo = new finfo(FILEINFO_MIME_TYPE);
-            $mime  = $finfo->file($file['tmp_name']);
-            if (!in_array($mime, $allowed_types))       { $upload_error = "Photo $n: only JPG/PNG/WEBP allowed."; break; }
-            $ext_map = ['image/jpeg'=>'jpg','image/jpg'=>'jpg','image/png'=>'png','image/webp'=>'webp'];
-            $ext  = $ext_map[$mime] ?? 'jpg';
-            $dir  = __DIR__ . '/uploads/hallmark_reports/';
-            if (!is_dir($dir)) mkdir($dir, 0755, true);
-            $filename = "hallmark_{$report_id}_{$n}.{$ext}";
-            $dest     = $dir . $filename;
-            $relPath  = "uploads/hallmark_reports/{$filename}";
-            // Delete old file first
-            $deleteExistingSlot('hallmark', $n);
-            if (!move_uploaded_file($file['tmp_name'], $dest)) { $upload_error = "Could not save photo $n."; break; }
-            $photo_paths[] = ['path' => $relPath, 'type' => 'hallmark', 'num' => $n];
+    // Save the new files first. Old photos are deleted only after everything is stored.
+    for ($n = 1; $n <= ($isHallmark ? HALLMARK_MAX_PHOTOS : 2); $n++) {
+        $removeFlag = $_POST[$removeKey . $n] ?? '';   // '' keep | '1' remove | 'replace' new photo chosen
+        $file       = $_FILES[$photoPrefix . $n] ?? null;
+
+        if (!$file || $file['error'] === UPLOAD_ERR_NO_FILE) {
+            if ($removeFlag === 'replace') { $upload_error = "The new photo $n was not received, so the old photo was kept. Please select it again."; break; }
+            if ($removeFlag === '1') $slots_to_drop[] = $n;
+            continue;
         }
-    } else {
-        for ($n = 1; $n <= 2; $n++) {
-            // Handle "remove" checkbox
-            if (!empty($_POST['remove_photo_' . $n])) {
-                $deleteExistingSlot('tunch', $n);
-            }
-            // Handle new upload
-            $key = 'photo_' . $n;
-            if (!isset($_FILES[$key]) || $_FILES[$key]['error'] === UPLOAD_ERR_NO_FILE) continue;
-            $file = $_FILES[$key];
-            if ($file['error'] !== UPLOAD_ERR_OK)       { $upload_error = "Upload error on photo $n."; break; }
-            if ($file['size'] > $max_size)              { $upload_error = "Photo $n is too large. Please re-select or re-capture the photo so it can be compressed again."; break; }
-            $finfo = new finfo(FILEINFO_MIME_TYPE);
-            $mime  = $finfo->file($file['tmp_name']);
-            if (!in_array($mime, $allowed_types))       { $upload_error = "Photo $n: only JPG/PNG/WEBP allowed."; break; }
-            $ext_map = ['image/jpeg'=>'jpg','image/jpg'=>'jpg','image/png'=>'png','image/webp'=>'webp'];
-            $ext  = $ext_map[$mime] ?? 'jpg';
-            $dir  = __DIR__ . '/uploads/tunch_reports/';
-            if (!is_dir($dir)) mkdir($dir, 0755, true);
-            $filename = "tunch_{$report_id}_{$n}.{$ext}";
-            $dest     = $dir . $filename;
-            $relPath  = "uploads/tunch_reports/{$filename}";
-            // Delete old file first
-            $deleteExistingSlot('tunch', $n);
-            if (!move_uploaded_file($file['tmp_name'], $dest)) { $upload_error = "Could not save photo $n."; break; }
-            $photo_paths[$n] = ['path' => $relPath, 'type' => 'tunch', 'num' => $n];
-        }
+        if ($file['error'] !== UPLOAD_ERR_OK) { $upload_error = "Upload error on photo $n (code {$file['error']})."; break; }
+        if ($file['size'] > $slotLimit)       { $upload_error = "Photo $n is too large (max " . ($slotLimit / 1024) . " KB). Please re-select or re-capture the photo."; break; }
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mime  = $finfo->file($file['tmp_name']);
+        if (!in_array($mime, $allowed_types)) { $upload_error = "Photo $n: only JPG/PNG/WEBP allowed."; break; }
+
+        if (!is_dir(__DIR__ . '/' . $relDir)) mkdir(__DIR__ . '/' . $relDir, 0755, true);
+        // Unique name per upload, so browsers never show a cached copy of the old photo
+        $relPath = $relDir . "{$imgType}_{$report_id}_{$n}_" . time() . '_' . bin2hex(random_bytes(3)) . '.' . $ext_map[$mime];
+        if (!move_uploaded_file($file['tmp_name'], __DIR__ . '/' . $relPath)) { $upload_error = "Could not save photo $n."; break; }
+        $photo_paths[]   = ['path' => $relPath, 'num' => $n];
+        $slots_to_drop[] = $n;
     }
 
     if (!$upload_error) {
@@ -229,35 +192,53 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') !== 'gener
         ];
         $allClauses = array_merge($baseClauses, $elementSetClauses);
         $sql  = "UPDATE customer_reports SET " . implode(', ', $allClauses) . " WHERE id = ?";
-        $stmt = mysqli_prepare($conn, $sql);
-
         $types  = 'sssidddsdd' . $elementTypes . 'i';
         $params = array_merge(
             [$customer_name, $address, $manufacturer, $quantity,
              $gold_purity_percent, $silver_purity_percent, $karat, $hallmark, $gold_val, $joint_val],
             $elementVals, [$report_id]
         );
-        $bp = [$types];
-        foreach ($params as &$p) $bp[] = &$p;
-        call_user_func_array([$stmt, 'bind_param'], $bp);
-
-        if (mysqli_stmt_execute($stmt)) {
-            mysqli_stmt_close($stmt);
-            // Insert new image rows
+        // Report + photo rows are saved together, or not at all
+        $saved = false;
+        mysqli_begin_transaction($conn);
+        try {
+            $run = function($sql, $types, ...$vals) use ($conn) {
+                $q = mysqli_prepare($conn, $sql);
+                if (!$q) throw new RuntimeException(mysqli_error($conn));
+                mysqli_stmt_bind_param($q, $types, ...$vals);
+                if (!mysqli_stmt_execute($q)) throw new RuntimeException(mysqli_stmt_error($q));
+                mysqli_stmt_close($q);
+            };
+            $run($sql, $types, ...$params);
+            foreach ($slots_to_drop as $num) {
+                $run("DELETE FROM report_images WHERE report_id=? AND img_type=? AND img_number=?",
+                     'isi', $report_id, $imgType, $num);
+            }
             foreach ($photo_paths as $item) {
-                $ii = mysqli_prepare($conn,
-                    "INSERT INTO report_images (report_id, img_type, img_number, img_path) VALUES (?,?,?,?)");
-                mysqli_stmt_bind_param($ii, 'isis', $report_id, $item['type'], $item['num'], $item['path']);
-                mysqli_stmt_execute($ii);
-                mysqli_stmt_close($ii);
+                $run("INSERT INTO report_images (report_id, img_type, img_number, img_path) VALUES (?,?,?,?)",
+                     'isis', $report_id, $imgType, $item['num'], $item['path']);
+            }
+            if (!mysqli_commit($conn)) throw new RuntimeException(mysqli_error($conn));
+            $saved = true;
+        } catch (Throwable $e) {
+            mysqli_rollback($conn);
+            error_log('Edit report ' . $report_id . ' failed: ' . $e->getMessage());
+            $error_message = $e->getMessage();
+        }
+
+        if ($saved) {
+            // Everything is stored — now the old files can go
+            foreach ($slots_to_drop as $num) {
+                $oldPath = $existingImages[$imgType][$num] ?? null;
+                if ($oldPath && is_file(__DIR__ . '/' . $oldPath)) @unlink(__DIR__ . '/' . $oldPath);
             }
             header('Location: view_customer_reports.php');
             exit();
-        } else {
-            $error_message = mysqli_stmt_error($stmt);
-            mysqli_stmt_close($stmt);
         }
     }
+
+    // Not saved: discard the new files, the old photos are untouched
+    foreach ($photo_paths as $item) @unlink(__DIR__ . '/' . $item['path']);
 
     // Re-populate on error — reload fresh image state
     $existingImages = loadExistingImages($conn, $report_id);
@@ -1072,22 +1053,32 @@ function validateKarat(inp) {
 
 // ── Toggle remove existing image (unchanged) ──────────────────────────────
 function toggleRemove(slotKey) {
+    const p = slotParts(slotKey);
+    // Undo while a replacement is selected → drop the replacement as well
+    if (p && isMarked(slotKey)) {
+        const inputId = (p.type === 'hallmark' ? 'photo_h_' : 'photo_') + p.n;
+        if (chosenPhotos[inputId]) {
+            clearChosenPhoto(inputId, 'dz_' + inputId, (p.type === 'hallmark' ? 'photo_preview_h_' : 'prev') + p.n);
+            return;
+        }
+    }
     markForRemoval(slotKey, !isMarked(slotKey));
 }
 
 function isMarked(slotKey) {
     const inp = getRemoveInput(slotKey);
-    return inp && inp.value === '1';
+    return !!inp && inp.value !== '';
 }
 
+// mark: true = remove, 'replace' = a new photo was chosen for this slot, false = keep
 function markForRemoval(slotKey, mark) {
     const inp  = getRemoveInput(slotKey);
     const wrap = getImgWrap(slotKey);
     const btn  = getRemoveBtn(slotKey);
     if (!inp) return;
 
-    inp.value = mark ? '1' : '';
-    if (wrap) wrap.classList.toggle('marked', mark);
+    inp.value = mark === 'replace' ? 'replace' : (mark ? '1' : '');
+    if (wrap) wrap.classList.toggle('marked', !!mark);
     if (btn) {
         if (mark) {
             btn.className = 'img-remove-btn undo';
@@ -1203,37 +1194,63 @@ function renameToJpg(originalName) {
     return `${base}_compressed.jpg`;
 }
 
+// Photos chosen for each input. The browser empties a file input when its picker is
+// reopened and cancelled, so the chosen photo is kept here and put back.
+const chosenPhotos = {};
+let photosProcessing = 0;
+
+function putPhotoInInput(inputId) {
+    const dt = new DataTransfer();
+    if (chosenPhotos[inputId]) dt.items.add(chosenPhotos[inputId]);
+    document.getElementById(inputId).files = dt.files;
+}
+function setChosenPhoto(file, inputId, zoneId, previewId, slotKey) {
+    chosenPhotos[inputId] = file;
+    putPhotoInInput(inputId);
+    document.getElementById(previewId).src = URL.createObjectURL(file);
+    document.getElementById(zoneId).classList.add('has-file');
+    if (slotKey) markForRemoval(slotKey, 'replace');
+}
+function clearChosenPhoto(inputId, zoneId, previewId) {
+    delete chosenPhotos[inputId];
+    putPhotoInInput(inputId);
+    document.getElementById(previewId).removeAttribute('src');
+    document.getElementById(zoneId).classList.remove('has-file');
+    // The replacement is gone, so keep the old photo
+    const m = /^photo_(h_)?(\d+)$/.exec(inputId);
+    if (m) markForRemoval((m[1] ? 'hallmark_' : 'tunch_') + m[2], false);
+}
+
 const isHallmarkSlot = slotKey => /^hallmark_/.test(slotKey || '');
 
 async function handleIncomingFile(file, zoneId, previewId, inputId, slotKey) {
     if (!ALLOWED_TYPES.includes(file.type)) {
+        putPhotoInInput(inputId);
         alert('Only JPG, PNG, or WEBP images are allowed.');
         return;
     }
     const zone = document.getElementById(zoneId);
     zone.classList.add('dz-compressing');
+    photosProcessing++;
     try {
         // Hallmark → 1080×1080 HD JPEG on a white square (hallmark_photo.js); tunch → 30-40 KB as before
         const newFile = isHallmarkSlot(slotKey)
             ? await hmFileToSquareJpeg(file)
             : new File([await compressFileToTarget(file)], renameToJpg(file.name), { type: 'image/jpeg' });
 
-        const dt = new DataTransfer();
-        dt.items.add(newFile);
-        document.getElementById(inputId).files = dt.files;
-        document.getElementById(previewId).src = URL.createObjectURL(newFile);
-        zone.classList.add('has-file');
-        // Auto-mark the existing image for removal, same as before
-        if (slotKey) markForRemoval(slotKey, true);
+        setChosenPhoto(newFile, inputId, zoneId, previewId, slotKey);
     } catch (e) {
+        putPhotoInInput(inputId);
         alert('Could not process the photo: ' + e.message);
     } finally {
+        photosProcessing--;
         zone.classList.remove('dz-compressing');
     }
 }
 
 function dzFromInput(input, zoneId, previewId, slotKey) {
     if (input.files && input.files[0]) handleIncomingFile(input.files[0], zoneId, previewId, input.id, slotKey);
+    else putPhotoInInput(input.id); // picker cancelled → keep the photo already chosen
 }
 function dzEnter(e, zone) { e.preventDefault(); zone.classList.add('dz-over'); }
 function dzOver(e) { e.preventDefault(); }
@@ -1247,9 +1264,7 @@ function dzDrop(e, zone, inputId, previewId, slotKey) {
 }
 function dzClear(e, zoneId, inputId, previewId) {
     e.stopPropagation();
-    document.getElementById(inputId).value = '';
-    document.getElementById(previewId).src  = '';
-    document.getElementById(zoneId).classList.remove('has-file');
+    clearChosenPhoto(inputId, zoneId, previewId);
 }
 
 // ── Webcam Capture (shared modal — targets whichever photo slot was requested) ──
@@ -1350,12 +1365,7 @@ async function captureFromCamera() {
             file = new File([blob], `webcam_${Date.now()}.jpg`, { type: 'image/jpeg' });
         }
 
-        const dt = new DataTransfer();
-        dt.items.add(file);
-        document.getElementById(camTargetInput).files = dt.files;
-        document.getElementById(camTargetPrev).src = URL.createObjectURL(file);
-        document.getElementById(camTargetZone).classList.add('has-file');
-        if (camTargetSlot) markForRemoval(camTargetSlot, true);
+        setChosenPhoto(file, camTargetInput, camTargetZone, camTargetPrev, camTargetSlot);
 
         closeCamera();
     } catch (e) {
@@ -1367,6 +1377,12 @@ async function captureFromCamera() {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('editForm').addEventListener('submit', (e) => {
+        if (photosProcessing > 0) {
+            e.preventDefault();
+            alert('The photo is still being prepared. Please wait a moment and save again.');
+        }
+    });
     const camModal = document.getElementById('camModal');
     if (camModal) {
         camModal.addEventListener('click', (e) => {

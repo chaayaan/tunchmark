@@ -109,9 +109,15 @@ if ($isHallmark) {
 }
 
 // ── Prefix image paths with full URL (so any domain can display them) ──
-$baseUrl = 'http://localhost/tunchmark/'; // ← update to your actual main domain
+// Picked automatically, so the same file works on XAMPP and on the live server
+$host    = $_SERVER['HTTP_HOST'] ?? '';
+$isLocal = (bool)preg_match('/^(localhost|127\.0\.0\.1|192\.168\.\d+\.\d+)(:\d+)?$/', $host);
+$baseUrl = $isLocal ? "http://{$host}/tunchmark/" : 'https://app.rajaiswari.com/';
 foreach ($images as &$img) {
-    if (!preg_match('#^https?://#i', $img)) $img = $baseUrl . $img;
+    if (preg_match('#^https?://#i', $img)) continue;
+    // ?v=<file time>: a replaced photo gets a new link, so browsers never show the old cached one
+    $mtime = @filemtime(__DIR__ . '/' . $img);
+    $img   = $baseUrl . $img . ($mtime ? '?v=' . $mtime : '');
 }
 unset($img);
 

@@ -693,7 +693,7 @@ $cardWidth = ($isHallmark && $report_data) ? 750 : 680;
                             <div style="flex:1 1 auto;min-width:0;display:flex;align-items:flex-end;gap:4px;padding-right:8px;">
                                 <?php foreach ($hallmark_images as $i => $img_path): ?>
                                 <img src="<?= htmlspecialchars($img_path) ?>" alt="Sample photo <?= $i + 1 ?>"
-                                    style="flex:1 1 0;min-width:0;width:auto;height:auto;border-radius:4px;border:1px solid #ddd;">
+                                    style="flex:0 1 auto;min-width:0;width:auto;height:auto;max-height:105px;border-radius:4px;border:1px solid #ddd;">
                                 <?php endforeach; ?>
                             </div>
                             <div style="flex:0 0 200px;display:flex;flex-direction:column;justify-content:flex-end;">
