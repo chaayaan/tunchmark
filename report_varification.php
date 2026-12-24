@@ -638,7 +638,7 @@ $cardWidth = ($isHallmark && $report_data) ? 750 : 680;
                                     <span class="info-colon">:</span>
                                     <span class="info-value">
                                         <?= htmlspecialchars($report_data['weight']) ?> Gm
-                                        <span class="weight-conversion" id="weightConversion"></span>
+                                        <span class="weight-conversion" id="weightConversion"></span><?php if (!empty($report_data['remarks'])): ?><span class="weight-remarks"> (<?= htmlspecialchars($report_data['remarks']) ?>)</span><?php endif; ?>
                                     </span>
                                 </div>
                                 <div class="customer-info-line">

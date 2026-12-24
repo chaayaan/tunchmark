@@ -118,6 +118,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') !== 'gener
     $manufacturer  = trim($_POST['manufacturer']  ?? '');
     $quantity      = max(1, (int)($_POST['quantity'] ?? 1));
     $hallmark      = trim($_POST['hallmark']      ?? '');
+    // Blank or invalid weight keeps the saved one
+    $weight        = floatval($_POST['weight'] ?? 0);
+    if ($weight <= 0) $weight = $report['weight'];
+    // Remarks field exists on the hallmark form only; other reports keep what they have
+    $remarks       = isset($_POST['remarks']) ? (trim($_POST['remarks']) ?: null) : ($report['remarks'] ?? null);
 
     $gold_purity_percent   = null;
     $silver_purity_percent = null;
@@ -189,13 +194,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') !== 'gener
             'hallmark              = ?',
             'gold                  = ?',
             'joint                 = ?',
+            'remarks               = ?',
+            'weight                = ?',
         ];
         $allClauses = array_merge($baseClauses, $elementSetClauses);
         $sql  = "UPDATE customer_reports SET " . implode(', ', $allClauses) . " WHERE id = ?";
-        $types  = 'sssidddsdd' . $elementTypes . 'i';
+        $types  = 'sssidddsddsd' . $elementTypes . 'i';
         $params = array_merge(
             [$customer_name, $address, $manufacturer, $quantity,
-             $gold_purity_percent, $silver_purity_percent, $karat, $hallmark, $gold_val, $joint_val],
+             $gold_purity_percent, $silver_purity_percent, $karat, $hallmark, $gold_val, $joint_val, $remarks, $weight],
             $elementVals, [$report_id]
         );
         // Report + photo rows are saved together, or not at all
@@ -601,7 +608,7 @@ require_once 'navbar.php';
         </div>
         <div class="sec-body" style="display:flex;flex-direction:column;gap:18px;">
 
-            <div class="field-grid-3">
+            <div class="field-grid-3" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));">
                 <div>
                     <label class="lbl">Item Name</label>
                     <input type="text" class="fc readonly" readonly value="<?= htmlspecialchars($report['item_name']) ?>">
@@ -610,6 +617,11 @@ require_once 'navbar.php';
                     <label class="lbl">Weight (gm) <span class="req">*</span></label>
                     <input type="number" name="weight" class="fc editable" step="0.001" required
                            value="<?= htmlspecialchars($report['weight']) ?>">
+                </div>
+                <div>
+                    <label class="lbl">Remarks</label>
+                    <input type="text" name="remarks" class="fc editable" maxlength="100"
+                           placeholder="e.g. Gents Ring" value="<?= htmlspecialchars($report['remarks'] ?? '') ?>">
                 </div>
                 <div>
                     <label class="lbl">Quantity <span class="req">*</span></label>

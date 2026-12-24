@@ -58,11 +58,11 @@ function createReportWithHuid($conn, array $d) {
     mysqli_begin_transaction($conn);
     try {
         $stmt = mysqli_prepare($conn,
-            "INSERT INTO customer_reports (order_id, customer_name, item_name, service_name, weight, quantity, hallmark, address, manufacturer)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
-        mysqli_stmt_bind_param($stmt, "isssdisss",
+            "INSERT INTO customer_reports (order_id, customer_name, item_name, service_name, weight, remarks, quantity, hallmark, address, manufacturer)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
+        mysqli_stmt_bind_param($stmt, "isssdsisss",
             $d['order_id'], $d['customer_name'], $d['item_name'], $d['service_name'],
-            $d['weight'], $d['quantity'], $d['hallmark'], $d['address'], $d['manufacturer']);
+            $d['weight'], $d['remarks'], $d['quantity'], $d['hallmark'], $d['address'], $d['manufacturer']);
         mysqli_stmt_execute($stmt);
         $report_id = (int) mysqli_insert_id($conn);
         mysqli_stmt_close($stmt);
@@ -133,6 +133,7 @@ if (isset($_POST['submit_report']) && !isset($_GET['report_id'])) {
     $item_name        = trim($_POST['item_name']);
     $service_name     = trim($_POST['service_name']);
     $weight           = floatval($_POST['weight']);
+    $remarks          = trim($_POST['remarks'] ?? '');
     $quantity         = intval($_POST['quantity']);
     $hallmark         = trim($_POST['hallmark']);
 
@@ -168,6 +169,7 @@ if (isset($_POST['submit_report']) && !isset($_GET['report_id'])) {
                 'item_name'    => $item_name,
                 'service_name' => $service_name,
                 'weight'       => $weight,
+                'remarks'      => $remarks !== '' ? $remarks : null,
                 'quantity'     => $quantity,
                 'hallmark'     => $hallmark,
                 'address'      => $customer_address,
@@ -597,7 +599,7 @@ if (isset($_GET['report_id'])) {
             </div>
             <div class="sec-body" style="display:flex;flex-direction:column;gap:18px;">
 
-                <div class="field-grid-3">
+                <div class="field-grid-3" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr));">
                     <div>
                         <label class="lbl">Item Name</label>
                         <input type="text" id="item_name_display" class="fc" readonly
@@ -608,6 +610,11 @@ if (isset($_GET['report_id'])) {
                         <label class="lbl">Weight (gm) <span class="req">*</span></label>
                         <input type="number" name="weight" id="weight" class="fc editable"
                                step="0.001" required value="<?= $bill_items[0]['weight'] ?>">
+                    </div>
+                    <div>
+                        <label class="lbl">Remarks</label>
+                        <input type="text" name="remarks" id="remarks" class="fc editable" maxlength="100"
+                               placeholder="e.g. With Stone" value="<?= htmlspecialchars($_POST['remarks'] ?? '') ?>">
                     </div>
                     <div>
                         <label class="lbl">Quantity <span class="req">*</span></label>
@@ -718,7 +725,7 @@ if (isset($_GET['report_id'])) {
                     <div class="customer-info-line">
                         <span class="info-label">Weight</span>
                         <span class="info-colon">:</span>
-                        <span class="info-value"><?= htmlspecialchars($report_data['weight']) ?> Gm<span class="weight-conversion" id="weightConversionHall"></span></span>
+                        <span class="info-value"><?= htmlspecialchars($report_data['weight']) ?> Gm<span class="weight-conversion" id="weightConversionHall"></span><?php if (!empty($report_data['remarks'])): ?><span class="weight-remarks"> (<?= htmlspecialchars($report_data['remarks']) ?>)</span><?php endif; ?></span>
                     </div>
                     <div class="customer-info-line">
                         <span class="info-label">Made by</span>

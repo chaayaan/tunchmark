@@ -780,7 +780,7 @@
                                 <div class="customer-info-line"><span class="info-label">Bill No</span><span class="info-colon">:</span><span class="info-value">${escapeHtml(d.order_id)}</span></div>
                                 <div class="customer-info-line"><span class="info-label">HUID</span><span class="info-colon">:</span><span class="info-value">${escapeHtml(d.huid)}</span></div>
                                 <div class="customer-info-line"><span class="info-label">Quantity</span><span class="info-colon">:</span><span class="info-value">${escapeHtml(d.quantity || '1')}</span></div>
-                                <div class="customer-info-line"><span class="info-label">Weight</span><span class="info-colon">:</span><span class="info-value">${escapeHtml(d.weight)} Gm<span class="weight-conversion">${convertGramToVoriAna(d.weight)}</span></span></div>
+                                <div class="customer-info-line"><span class="info-label">Weight</span><span class="info-colon">:</span><span class="info-value">${escapeHtml(d.weight)} Gm<span class="weight-conversion">${convertGramToVoriAna(d.weight)}</span>${d.remarks ? ` (${escapeHtml(d.remarks)})` : ''}</span></div>
                                 <div class="customer-info-line"><span class="info-label">Made by</span><span class="info-colon">:</span><span class="info-value">${escapeHtml(d.manufacturer || 'N/A')}</span></div>
                                 <div class="customer-info-line"><span class="info-label">Address</span><span class="info-colon">:</span><span class="info-value">${escapeHtml(d.address || 'N/A')}</span></div>
                             </div>

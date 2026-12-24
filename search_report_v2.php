@@ -905,7 +905,7 @@
                                 ${row('Item Name', val(d.item_name))}
                                 ${row('HUID No', val(d.huid), 'hm-strong')}
                                 ${row('Purity', val(d.hallmark), 'hm-strong')}
-                                ${row('Weight', `${val(d.weight)} gram <span class="hm-sub">${convertGramToVoriAna(d.weight).trim()}</span>`)}
+                                ${row('Weight', `${val(d.weight)} gram <span class="hm-sub">${convertGramToVoriAna(d.weight).trim()}</span>${d.remarks ? ` (${escapeHtml(d.remarks)})` : ''}`)}
                                 ${row('Date Of Hallmarking', formatHallmarkDate(d.created_at))}
                             </table>
                         </div>

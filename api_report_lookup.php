@@ -135,6 +135,7 @@ respond([
 
     // Hallmark-specific
     'quantity'     => $report_data['quantity'] ?? null,
+    'remarks'      => $report_data['remarks'] ?? null,
     'manufacturer' => $report_data['manufacturer'] ?? null,
     'address'      => $report_data['address'] ?? null,
     'hallmark'     => $report_data['hallmark'] ?? null,
